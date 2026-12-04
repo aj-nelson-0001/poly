@@ -156,7 +156,7 @@ Strip Poly down to only what an assembly-like syntax layer needs. Remove feature
 ### CLI Improvements
 
 - `poly build file.poly` — optional future alias for the existing default compile workflow
-- `poly --check file.poly` — validate the default Rust target
+- `poly --check --target rust file.poly` — validate the Rust target (`--check` requires an explicit target)
 - `poly --emit-rust file.poly` — emit Rust to stdout
 - `poly --watch file.poly` — watch and re-transpile on changes
 

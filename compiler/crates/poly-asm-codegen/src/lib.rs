@@ -159,6 +159,9 @@ struct AsmGenerator {
     /// (descriptor label, element label, element values as pre-rendered qwords).
     /// The asm subset has no heap, so vectors are immutable static data.
     vector_data: Vec<(String, String, Vec<String>)>,
+    /// Zero-initialised mutable array blocks backing `[T; N]` declarations:
+    /// (descriptor label, element label, element count).
+    zero_vectors: Vec<(String, String, usize)>,
     /// Whether any `push`/`pop` method call was emitted; gates the growable
     /// vector runtime (writable descriptors + bump arena helpers).
     uses_vector_methods: bool,
@@ -210,6 +213,7 @@ impl AsmGenerator {
             label_counter: 0,
             string_data: Vec::new(),
             vector_data: Vec::new(),
+            zero_vectors: Vec::new(),
             uses_vector_methods: false,
             uses_string_concat: false,
             loop_stack: Vec::new(),
@@ -252,6 +256,61 @@ impl AsmGenerator {
         descriptor_label
     }
 
+    /// Emit a `var a: [T; N]` declaration: a static descriptor whose element
+    /// block is either zero-filled or copied from an array literal. Element
+    /// writes go through the indexed-store path; the block lives in `.data`, so
+    /// the array is writable but not heap-allocated.
+    fn emit_array_declaration(
+        &mut self,
+        name: &str,
+        element_ty: &TypeAnnotation,
+        size_expr: &Expression,
+        value: Option<&Expression>,
+        frame: &mut StackFrame,
+    ) -> Result<(), String> {
+        if !self.is_integer_type(element_ty) && !self.is_bool_type(element_ty) {
+            return Err(
+                "Assembly backend arrays support only integer or bool elements".to_string(),
+            );
+        }
+        let declared_len = const_int_value(size_expr)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| {
+                "Assembly backend array sizes must be non-negative integer literals".to_string()
+            })?;
+        let descriptor = match value {
+            None => self.intern_zero_vector(declared_len),
+            Some(Expression::ArrayLiteral(elements)) => {
+                let mut values = Vec::with_capacity(elements.len());
+                for element in elements {
+                    values.push(const_int_value(element).ok_or_else(|| {
+                        "Assembly backend array literals only support integer/bool elements"
+                            .to_string()
+                    })?);
+                }
+                if values.len() != declared_len {
+                    return Err(format!(
+                        "Array `{name}` is declared with {declared_len} elements but initialised with {}",
+                        values.len()
+                    ));
+                }
+                self.intern_vector(&values)
+            }
+            Some(_) => {
+                return Err(
+                    "Assembly backend array declarations need an array literal initializer"
+                        .to_string(),
+                )
+            }
+        };
+        let loc = frame.allocate(name);
+        frame
+            .var_types
+            .insert(name.to_string(), "array".to_string());
+        self.emit_string_addr(&descriptor, loc);
+        Ok(())
+    }
+
     fn emit_string_data(&mut self) {
         if self.string_data.is_empty() {
             return;
@@ -265,8 +324,19 @@ impl AsmGenerator {
             let _ = writeln!(self.output, "{label}: .asciz \"{escaped}\"");
         }
     }
+    /// Intern a zero-initialised mutable array of `len` qwords and return its
+    /// descriptor label. Used for `var a: [int; N]` declarations, whose
+    /// elements are stored in writable `.data`.
+    fn intern_zero_vector(&mut self, len: usize) -> String {
+        let element_label = self.fresh_label("arr");
+        let descriptor_label = self.fresh_label("arrdesc");
+        self.zero_vectors
+            .push((descriptor_label.clone(), element_label, len));
+        descriptor_label
+    }
+
     fn emit_vector_data(&mut self) {
-        if self.vector_data.is_empty() {
+        if self.vector_data.is_empty() && self.zero_vectors.is_empty() {
             return;
         }
         // Same as string data: re-establish .data in case a #asm block left
@@ -291,6 +361,21 @@ impl AsmGenerator {
                 );
             } else {
                 // Immutable layout: {data_ptr, length}.
+                let _ = writeln!(
+                    self.output,
+                    "{descriptor_label}: .quad {element_label}\n.quad {len}"
+                );
+            }
+        }
+        for (descriptor_label, element_label, len) in &self.zero_vectors {
+            let _ = writeln!(self.output, "{element_label}: .zero {}", len * 8);
+            if self.uses_vector_methods {
+                // Writable block, so capacity equals the declared length.
+                let _ = writeln!(
+                    self.output,
+                    "{descriptor_label}: .quad {element_label}\n.quad {len}\n.quad {len}"
+                );
+            } else {
                 let _ = writeln!(
                     self.output,
                     "{descriptor_label}: .quad {element_label}\n.quad {len}"
@@ -943,6 +1028,15 @@ impl AsmGenerator {
     fn emit_statement(&mut self, stmt: &Statement, frame: &mut StackFrame) -> Result<(), String> {
         match stmt {
             Statement::VarDeclaration { name, ty, value } => {
+                if let Some(TypeAnnotation::Array(element_ty, size_expr)) = ty {
+                    return self.emit_array_declaration(
+                        name,
+                        element_ty,
+                        size_expr,
+                        value.as_ref(),
+                        frame,
+                    );
+                }
                 // Inferred declaration of a string value (`var t := a + "b"`
                 // or a string-literal init): record string-ness so `put t`
                 // uses the strlen writer and value-position concat treats the
@@ -1169,6 +1263,26 @@ impl AsmGenerator {
                 self.move_to_loc(expr_loc, loc, frame)?;
             }
             Statement::Assignment { target, value } => {
+                // Indexed store: `a[i] := value`. Same descriptor walk as the
+                // read path, then a 64-bit store into the element slot. Bounds
+                // stay unchecked (the checker validates types only), matching
+                // the read path.
+                if let Expression::Index { object, index } = target {
+                    let obj_loc = self.emit_expr(object, frame)?;
+                    let idx_loc = self.emit_expr(index, frame)?;
+                    let val_loc = self.emit_expr(value, frame)?;
+                    let ptr_slot = frame.allocate_temp();
+                    self.load_to_reg(obj_loc, "%rax", frame)?;
+                    self.output.push_str("    movq (%rax), %rax\n");
+                    self.move_to_loc(Location::Reg("%rax"), ptr_slot, frame)?;
+                    self.load_to_reg(ptr_slot, "%rax", frame)?;
+                    self.load_to_reg(idx_loc, "%rcx", frame)?;
+                    self.output.push_str("    shlq $3, %rcx\n");
+                    self.output.push_str("    addq %rcx, %rax\n");
+                    self.load_to_reg(val_loc, "%rdx", frame)?;
+                    self.output.push_str("    movq %rdx, (%rax)\n");
+                    return Ok(());
+                }
                 let target_name = match target {
                     Expression::Identifier(n) => n.clone(),
                     _ => {
@@ -1180,6 +1294,15 @@ impl AsmGenerator {
                 let dest = frame
                     .get(&target_name)
                     .ok_or_else(|| format!("Undefined variable `{target_name}`"))?;
+                if frame
+                    .var_types
+                    .get(&target_name)
+                    .is_some_and(|ty| ty == "array")
+                {
+                    return Err(format!(
+                        "Cannot assign a whole array to `{target_name}`; assign an index instead"
+                    ));
+                }
                 // Assignment to a declared-`i64`/`u64` variable keeps an
                 // integer `^` RHS at 64-bit width (same as the declaration).
                 let previous_power_i64 = self.power_i64_context.replace(
@@ -3794,6 +3917,17 @@ put name"#,
         assert!(output.contains("movq 8(%rax), %rax"));
         assert!(output.contains("shlq $3, %rcx"));
         assert!(output.contains("cmpq %rax, %rcx"));
+        Ok(())
+    }
+
+    #[test]
+    fn supports_fixed_size_array_declarations() -> Result<(), Box<dyn std::error::Error>> {
+        let output = transpile_source("var a [i32; 3] := [1, 2, 3]\na[1] := 7\nput a[1]")?;
+        assert!(output.contains(".quad 1, 2, 3"), "got: {output}");
+        // Indexed access shifts by three bits (qword elements) and stores
+        // through the descriptor's data pointer.
+        assert!(output.contains("shlq $3"), "got: {output}");
+        assert!(output.contains("movq %rdx, (%rax)"), "got: {output}");
         Ok(())
     }
 

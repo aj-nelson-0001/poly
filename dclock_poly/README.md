@@ -22,7 +22,7 @@ top of `dclock.poly` as a small platform layer with five functions:
 | `clock_seconds_now`  | `[hour, minute, second]`, refreshed once per second|
 
 Each has an explicit `extern rust fn ...` declaration, so the program also
-passes `poly --check --strict`.
+passes `poly --check --target rust --strict`.
 
 ## Files
 

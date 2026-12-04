@@ -217,13 +217,14 @@ poly --tokens program.poly                 # show lexer tokens
 poly --ast program.poly                    # show the parsed AST
 ~~~
 
-Rust is the default target. `--check` runs parsing, semantic checking, transpilation, and native compilation
-for the selected target.
+Rust is the default target for builds and `--emit-*`. `--check` runs parsing, semantic checking, transpilation, and
+native compilation for the selected target, and requires that target to be named: a bare `poly --check file.poly`
+is rejected so it cannot silently validate a backend you did not mean.
 
 | Command | Effect |
 |---|---|
 | `poly file.poly` | Generate and build a Rust Cargo project |
-| `poly --check file.poly` | Check the default Rust target |
+| `poly --check --target rust file.poly` | Check the Rust target (a bare `--check` is rejected) |
 | `poly --target c --check file.poly` | Check generated C with the selected C11 compiler |
 | `POLY_CC=clang poly --target c --check file.poly` | Select `clang` explicitly for C checks |
 | `poly --emit-rust file.poly` | Print Rust output |

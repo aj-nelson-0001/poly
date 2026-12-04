@@ -1,6 +1,6 @@
 # Poly SUBLEQ Backend
 
-**Status:** Current for the development tree (post-2.0.0-preview.23, unreleased)
+**Status:** Current for the development tree (through 2.0.0-preview.24)
 
 This document describes the implemented SUBLEQ target. It is a small, self-contained backend: Poly is lowered to SUBLEQ
 assembly, assembled to a 64-bit cell image, and run by a VM embedded in the compiler. No external toolchain is required.
@@ -72,6 +72,12 @@ flushed after every write so prompts appear immediately.
 - `return` inside a function, including early returns
 - `put` of integer and boolean expressions, and string literals
 - `get` of an integer, with an optional prompt
+- fixed-size integer arrays: `var a Vec<i32> := [1, 2, 3]`, indexed loads in expressions, and `a[i] := v` stores
+
+Array indexes are not bounds-checked: `a[i]` addresses `base + i` cells, so an index outside the declaration silently reads or
+writes neighbouring cells. A whole array cannot be assigned, compared, or `put`; only element access is supported. Because
+SUBLEQ has no indirect addressing, a load or store patches the operand word of its own instruction, so an array element access
+costs a few instructions more than a scalar one.
 
 Functions are inlined rather than called, so recursion is rejected. Because every call site expands the body, deeply
 nested or repeatedly called functions produce larger images; keep helper functions small on this target.

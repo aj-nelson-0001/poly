@@ -57,10 +57,66 @@ fn check_flag_is_honored_when_the_file_comes_first() -> Result<(), Box<dyn std::
     let source = dir.join("ok.poly");
     fs::write(&source, SIMPLE_PROGRAM)?;
 
-    let output = poly().arg(&source).arg("--check").output()?;
+    let output = poly()
+        .arg(&source)
+        .arg("--check")
+        .arg("--target")
+        .arg("rust")
+        .output()?;
     assert!(
         output.status.success(),
         "file-first --check failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn check_without_an_explicit_target_refuses() -> Result<(), Box<dyn std::error::Error>> {
+    // A bare `--check` used to silently validate the Rust backend, so
+    // `poly --check Sieve-asm.poly` reported success without ever touching the
+    // asm emitter. It must now refuse and name the missing flag instead.
+    let dir = unique_temp_dir("checktarget")?;
+    fs::create_dir_all(&dir)?;
+    let source = dir.join("ok.poly");
+    fs::write(&source, SIMPLE_PROGRAM)?;
+
+    for args in [
+        vec![String::from("--check"), String::from("PROGRAM")],
+        vec![String::from("PROGRAM"), String::from("--check")],
+    ] {
+        let output = poly()
+            .args(args.iter().map(|arg| {
+                if arg == "PROGRAM" {
+                    source.to_str().unwrap_or_default()
+                } else {
+                    arg.as_str()
+                }
+            }))
+            .output()?;
+        assert!(
+            !output.status.success(),
+            "bare --check must fail, got success"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--check needs an explicit --target"),
+            "expected the missing-target diagnostic, got: {stderr}"
+        );
+    }
+
+    // Naming the target keeps `--check` working as before.
+    let output = poly()
+        .arg("--check")
+        .arg("--target")
+        .arg("rust")
+        .arg(&source)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "--check --target rust failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
@@ -131,7 +187,12 @@ fn retired_statements_report_migration_suggestions() -> Result<(), Box<dyn std::
     ] {
         let source = dir.join("retired.poly");
         fs::write(&source, snippet)?;
-        let output = poly().arg("--check").arg(&source).output()?;
+        let output = poly()
+            .arg("--check")
+            .arg("--target")
+            .arg("rust")
+            .arg(&source)
+            .output()?;
         assert!(!output.status.success(), "`{snippet}` must be rejected");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
@@ -201,7 +262,12 @@ fn function_local_consts_work_across_backends() -> Result<(), Box<dyn std::error
     );
 
     // Parser-level check must stay green for all of the above to be reached.
-    let output = poly().arg(&source).arg("--check").output()?;
+    let output = poly()
+        .arg(&source)
+        .arg("--check")
+        .arg("--target")
+        .arg("rust")
+        .output()?;
     assert!(
         output.status.success(),
         "--check failed: {}",
@@ -246,7 +312,12 @@ fn mutation_commands_add_and_sub_run_correctly() -> Result<(), Box<dyn std::erro
     );
 
     // Parser-level check must stay green.
-    let output = poly().arg(&source).arg("--check").output()?;
+    let output = poly()
+        .arg(&source)
+        .arg("--check")
+        .arg("--target")
+        .arg("rust")
+        .output()?;
     assert!(
         output.status.success(),
         "--check failed: {}",
@@ -291,7 +362,12 @@ fn mutation_commands_inc_and_dec_run_correctly() -> Result<(), Box<dyn std::erro
     );
 
     // Parser-level check must stay green.
-    let output = poly().arg(&source).arg("--check").output()?;
+    let output = poly()
+        .arg(&source)
+        .arg("--check")
+        .arg("--target")
+        .arg("rust")
+        .output()?;
     assert!(
         output.status.success(),
         "--check failed: {}",
@@ -317,7 +393,12 @@ fn dep_declarations_drive_project_manifest_and_check() -> Result<(), Box<dyn std
         "dep rand = \"0.8\"\ndep libc = \"0.2\"\n\nfn main()\n    put \"ok\"\nend fn\n",
     )?;
 
-    let output = poly().arg(&source).arg("--check").output()?;
+    let output = poly()
+        .arg(&source)
+        .arg("--check")
+        .arg("--target")
+        .arg("rust")
+        .output()?;
     assert!(
         output.status.success(),
         "--check with deps failed: {}",
@@ -377,7 +458,12 @@ fn dep_declarations_warn_on_non_rust_targets() -> Result<(), Box<dyn std::error:
     }
 
     // The Rust target must not emit the warning.
-    let output = poly().arg(&source).arg("--check").output()?;
+    let output = poly()
+        .arg(&source)
+        .arg("--check")
+        .arg("--target")
+        .arg("rust")
+        .output()?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !stderr.contains("no dependency support"),

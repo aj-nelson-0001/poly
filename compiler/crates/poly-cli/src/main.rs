@@ -97,6 +97,8 @@ enum Command {
 struct ParsedArgs {
     command: Command,
     target: Target,
+    /// True when the user named a backend with `--target` (or `--emit-*`).
+    target_explicit: bool,
     output_path: Option<PathBuf>,
     strict: bool,
     positionals: Vec<String>,
@@ -200,6 +202,7 @@ fn parse_args(raw_args: &[String]) -> Result<ParsedArgs> {
     Ok(ParsedArgs {
         command,
         target,
+        target_explicit: explicit_target.is_some(),
         output_path,
         strict,
         positionals,
@@ -238,7 +241,7 @@ fn main() -> Result<()> {
         eprintln!("  --strict          Reject foreign calls without an explicit `extern <target> fn` declaration");
         eprintln!("  --tokens          Print tokens and exit");
         eprintln!("  --ast             Print AST and exit");
-        eprintln!("  --check           Validate code and verify compilation");
+        eprintln!("  --check           Validate code for --target and verify compilation");
         eprintln!("  --emit-rust       Print transpiled Rust instead of compiling");
         eprintln!("  --emit-c          Print transpiled C instead of compiling");
         eprintln!("  --emit-asm        Print transpiled x86-64 assembly instead of compiling");
@@ -283,7 +286,7 @@ fn main() -> Result<()> {
             println!("  --strict          Reject foreign calls without an explicit `extern <target> fn` declaration");
             println!("  --tokens          Print tokens and exit");
             println!("  --ast             Print AST and exit");
-            println!("  --check           Validate code and verify compilation");
+            println!("  --check           Validate code for --target and verify compilation");
             println!("  --emit-rust       Print transpiled Rust instead of compiling");
             println!("  --emit-c          Print transpiled C instead of compiling");
             println!("  --emit-asm        Print transpiled x86-64 assembly instead of compiling");
@@ -398,6 +401,12 @@ fn main() -> Result<()> {
         Command::Check => {
             // `--check` runs every compiler phase and the selected native
             // compiler, so success means the target output is buildable.
+            if !parsed.target_explicit {
+                eprintln!(
+                    "Error: --check needs an explicit --target <language> so it verifies the backend you mean; try 'poly --check --target rust file.poly'"
+                );
+                process::exit(1);
+            }
             let path = require_file_operand("--check", &parsed.positionals)?;
             let source = std::fs::read_to_string(&path)
                 .with_context(|| format!("Failed to read file: {}", path.display()))?;

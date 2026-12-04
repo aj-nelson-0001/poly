@@ -158,6 +158,56 @@ fn arrays_are_rejected() -> Result<(), String> {
 }
 
 #[test]
+fn fixed_size_arrays_store_and_load() -> Result<(), String> {
+    let source = program(
+        "var a [i32; 3] := [10, 20, 30]\nput a[0]\nput a[2]\na[1] := 7\nput a[1]\nput a[0] + a[2]",
+    );
+    let output = run(&source, "")?;
+    assert_eq!(output, "10\n30\n7\n40\n");
+    Ok(())
+}
+
+#[test]
+fn arrays_accumulate_in_a_loop() -> Result<(), String> {
+    let source = program(
+        "var data Vec<i32> := [1, 2, 3, 4, 5]\nvar total int := 0\nloop i 0..4\ntotal := total + data[i]\nend loop\nput total",
+    );
+    let output = run(&source, "")?;
+    assert_eq!(output, "15\n");
+    Ok(())
+}
+
+#[test]
+fn array_size_mismatch_is_rejected() -> Result<(), String> {
+    let error = build(&program("var a [i32; 2] := [1, 2, 3]"))
+        .err()
+        .unwrap_or_default();
+    assert!(
+        error.contains("initialised with"),
+        "unexpected error: {error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn indexing_a_scalar_is_rejected() -> Result<(), String> {
+    let error = build(&program("var x int := 1\nput x[0]"))
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("not an array"), "unexpected error: {error}");
+    Ok(())
+}
+
+#[test]
+fn whole_array_values_are_rejected() -> Result<(), String> {
+    let error = build(&program("var a [i32; 2] := [1, 2]\nput a"))
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("array"), "unexpected error: {error}");
+    Ok(())
+}
+
+#[test]
 fn floating_point_is_rejected() -> Result<(), String> {
     let error = build(&program("put 1.5")).err().unwrap_or_default();
     assert!(

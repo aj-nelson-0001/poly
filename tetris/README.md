@@ -20,7 +20,7 @@ Requires the Poly compiler (`compiler/target/release/poly`) and ALSA headers
 
 ~~~sh
 # validate (dep declarations resolve minifb/alsa through Cargo)
-poly tetris.poly --check
+poly tetris.poly --check --target rust
 
 # regenerate the Rust project from tetris.poly
 poly --project rust_output/tetris tetris.poly

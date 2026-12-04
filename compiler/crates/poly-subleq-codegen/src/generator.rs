@@ -7,6 +7,9 @@
 //!   freely clear and reuse its destination;
 //! * `__k*` cells hold shared constants (0, 1, -1, 10, 48, ...) and are never
 //!   written after initialization;
+//! * arrays are static `.word` blocks plus a cell holding the block address.
+//!   Element access rewrites the operand word of its own `subleq` instruction,
+//!   because SUBLEQ has no indirect addressing. Indexes are not bounds-checked.
 //! * all code is emitted first, then the data cells, then an unreachable copy
 //!   of every `#subleq` foreign block. The entry point is therefore always the
 //!   first generated instruction at address 0.
@@ -46,6 +49,8 @@ enum Val {
     Str(Vec<u8>),
     /// The result of calling a function that returns nothing.
     Void,
+    /// An array value: the cell holding its base address and its element count.
+    Array { len: usize },
 }
 
 impl Val {
@@ -53,6 +58,9 @@ impl Val {
         match self {
             Val::Cell(cell, ty) => Ok((cell, ty)),
             Val::Str(_) => Err(format!("{what} must be an int or bool, but it is a string")),
+            Val::Array { len, .. } => Err(format!(
+                "{what} must be an int or bool, but it is an array of {len} element(s)"
+            )),
             Val::Void => Err(format!(
                 "{what} must be an int or bool, but the expression returns nothing"
             )),
@@ -71,6 +79,8 @@ impl Val {
 struct Binding {
     cell: String,
     ty: Ty,
+    /// Element count for array bindings; `None` for scalars.
+    len: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -696,6 +706,11 @@ impl Generator {
             Val::Cell(cell, Ty::Int) => self.print_int(&cell),
             Val::Cell(cell, Ty::Bool) => self.print_bool(&cell),
             Val::Void => return Err("cannot print a value that returns nothing".to_string()),
+            Val::Array { len, .. } => {
+                return Err(format!(
+                    "cannot print a whole array ({len} elements); index an element instead"
+                ))
+            }
         }
         Ok(())
     }
@@ -799,6 +814,154 @@ impl Generator {
     }
 
     // ------------------------------------------------------------------
+    // Arrays
+    // ------------------------------------------------------------------
+
+    /// Lower `var a: [T; N] := [...]` or `var a Vec<T> := [...]` to a static
+    /// block of words plus a cell holding the block's address.
+    fn declare_array(
+        &mut self,
+        name: &str,
+        size: Option<&Expression>,
+        value: &Expression,
+    ) -> Result<(), String> {
+        let Expression::ArrayLiteral(elements) = value else {
+            return Err(format!(
+                "array '{name}' needs an array literal initializer in the SUBLEQ backend"
+            ));
+        };
+        let declared_len = match size {
+            Some(size) => {
+                let len = literal_step(size)
+                    .ok_or_else(|| "SUBLEQ array sizes must be integer literals".to_string())?;
+                Some(
+                    usize::try_from(len)
+                        .map_err(|_| "SUBLEQ array sizes must be non-negative".to_string())?,
+                )
+            }
+            None => None,
+        };
+        if let Some(declared_len) = declared_len {
+            if declared_len != elements.len() {
+                return Err(format!(
+                    "array '{name}' is declared with {declared_len} elements but initialised with {}",
+                    elements.len()
+                ));
+            }
+        }
+
+        let mut values = Vec::with_capacity(elements.len());
+        for element in elements {
+            let value = match element {
+                Expression::BoolLiteral(value) => i64::from(*value),
+                other => literal_step(other).ok_or_else(|| {
+                    "SUBLEQ array literals only support integer or bool literals".to_string()
+                })?,
+            };
+            values.push(value);
+        }
+
+        let block = self.new_label("arr");
+        let base = self.new_label("arraddr");
+        if values.is_empty() {
+            self.data.push(format!("{block}: .zero 0"));
+        } else {
+            let rendered: Vec<String> = values.iter().map(i64::to_string).collect();
+            self.data
+                .push(format!("{block}: .word {}", rendered.join(", ")));
+        }
+        self.data.push(format!("{base}: .word {block}"));
+        self.bind_array(name, base, values.len());
+        Ok(())
+    }
+
+    /// Load `name[index]`, patching the `subleq` source operand with the
+    /// computed element address (SUBLEQ has no indirect addressing).
+    fn array_load(&mut self, object: &Expression, index: &Expression) -> Result<Val, String> {
+        let (base, _len) = self.indexed_array(object)?;
+        let index = self.expr(index)?.into_int("array index")?;
+        let address = self.fresh_cell();
+        self.add(&address, &base, &index);
+
+        let dst = self.fresh_cell();
+        self.clear(&dst);
+        let operand = self.new_label("aload");
+        let done = self.new_label("aload_done");
+        // `operand` is the A field of the next instruction; writing the element
+        // address there makes the load read mem[addr] without indirection.
+        self.copy(&operand, &address);
+        self.mark(&operand);
+        self.emit3(&operand, &dst, &done);
+        self.mark(&done);
+        self.neg_in_place(&dst);
+        Ok(Val::Cell(dst, Ty::Int))
+    }
+
+    /// Store `value` into `name[index]`; the element address is written into
+    /// the `subleq` destination operand, so the store is self-modifying.
+    fn array_store(
+        &mut self,
+        object: &Expression,
+        index: &Expression,
+        value: &Expression,
+    ) -> Result<(), String> {
+        let (base, _len) = self.indexed_array(object)?;
+        let index = self.expr(index)?.into_int("array index")?;
+        let (value, _) = self
+            .expr(value)?
+            .into_cell("value assigned to an array element")?;
+        let address = self.fresh_cell();
+        self.add(&address, &base, &index);
+
+        let negated = self.fresh_cell();
+        self.neg(&negated, &value);
+
+        // A store must modify its `B` operand, and a label on a `subleq` line
+        // marks its `A` word, so patched instructions are laid out as raw
+        // words: every slot that needs the runtime element address gets its
+        // own label, and `copy` fills it in before the instruction runs.
+        // `subleq addr, addr` zeroes the element, then `subleq negated, addr`
+        // adds the value (because `negated` holds `-value`).
+        let clear_a = self.new_label("astore_clear");
+        let clear_b = self.new_label("astore_clear_dest");
+        let clear_done = self.new_label("astore_clear_done");
+        let add_a = self.new_label("astore_add");
+        let add_b = self.new_label("astore_add_dest");
+        let done = self.new_label("astore_done");
+
+        self.copy(&clear_a, &address);
+        self.copy(&clear_b, &address);
+        self.copy(&add_b, &address);
+
+        self.mark(&clear_a);
+        self.code.push_str(".word 0\n");
+        self.code.push_str(&format!("{clear_b}: .word 0\n"));
+        self.code.push_str(&format!(".word {clear_done}\n"));
+        self.mark(&clear_done);
+        self.jump(&add_a);
+
+        self.mark(&add_a);
+        self.code.push_str(&format!(".word {negated}\n"));
+        self.code.push_str(&format!("{add_b}: .word 0\n"));
+        self.code.push_str(&format!(".word {done}\n"));
+        self.mark(&done);
+        Ok(())
+    }
+
+    /// Resolve the array variable being indexed; element addresses are
+    /// `base + index` words, and the index is not bounds-checked.
+    fn indexed_array(&self, object: &Expression) -> Result<(String, usize), String> {
+        let Expression::Identifier(name) = object else {
+            return Err("the SUBLEQ backend only supports indexing array variables".to_string());
+        };
+        let binding = self.lookup(name)?;
+        match binding.len {
+            Some(len) => Ok((binding.cell, len)),
+            None => Err(format!("'{name}' is not an array")),
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Expressions
     // ------------------------------------------------------------------
 
@@ -817,8 +980,13 @@ impl Generator {
             Expression::UnicodeStringLiteral(text) => Ok(Val::Str(text.clone().into_bytes())),
             Expression::Identifier(name) => {
                 let binding = self.lookup(name)?;
-                Ok(Val::Cell(binding.cell, binding.ty))
+                if let Some(len) = binding.len {
+                    Ok(Val::Array { len })
+                } else {
+                    Ok(Val::Cell(binding.cell, binding.ty))
+                }
             }
+            Expression::Index { object, index } => self.array_load(object, index),
             Expression::Parenthesized(inner) => self.expr(inner),
             Expression::BinaryOp { op, left, right } => self.binary(op.clone(), left, right),
             Expression::UnaryOp { op, expr } => self.unary(op.clone(), expr),
@@ -1047,6 +1215,19 @@ impl Generator {
     fn statement(&mut self, statement: &Statement) -> Result<(), String> {
         match statement {
             Statement::VarDeclaration { name, ty, value } => {
+                // Arrays are static word blocks. The parser requires an
+                // initializer for a declared `[T; N]` array, and the type
+                // checker accepts an array-literal initializer only on a
+                // `Vec<T>` annotation, so both shapes lower the same way.
+                match (ty, value) {
+                    (Some(TypeAnnotation::Array(_, size)), Some(value)) => {
+                        return self.declare_array(name, Some(size.as_ref()), value);
+                    }
+                    (_, Some(value @ Expression::ArrayLiteral(_))) => {
+                        return self.declare_array(name, None, value);
+                    }
+                    _ => {}
+                }
                 let declared = ty.as_ref().map(scalar_ty).transpose()?;
                 let cell = self.fresh_cell();
                 match value {
@@ -1087,17 +1268,25 @@ impl Generator {
                 Ok(())
             }
             Statement::Assignment { target, value } => {
+                if let Expression::Index { object, index } = target {
+                    return self.array_store(object, index, value);
+                }
                 let Expression::Identifier(name) = target else {
                     return Err(
-                        "the SUBLEQ backend only supports assigning to scalar variables"
+                        "the SUBLEQ backend only supports assigning to scalar variables or array elements"
                             .to_string(),
                     );
                 };
-                let destination = self.lookup(name)?.cell;
+                let binding = self.lookup(name)?;
+                if binding.len.is_some() {
+                    return Err(format!(
+                        "cannot assign a whole array to '{name}'; assign '{name}[i]' instead"
+                    ));
+                }
                 let (source, _) = self
                     .expr(value)?
                     .into_cell(&format!("value assigned to '{name}'"))?;
-                self.copy(&destination, &source);
+                self.copy(&binding.cell, &source);
                 Ok(())
             }
             Statement::PutStatement { expr, redirect } => {
@@ -1383,7 +1572,27 @@ impl Generator {
 
     fn bind(&mut self, name: &str, cell: String, ty: Ty) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), Binding { cell, ty });
+            scope.insert(
+                name.to_string(),
+                Binding {
+                    cell,
+                    ty,
+                    len: None,
+                },
+            );
+        }
+    }
+
+    fn bind_array(&mut self, name: &str, base: String, len: usize) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(
+                name.to_string(),
+                Binding {
+                    cell: base,
+                    ty: Ty::Int,
+                    len: Some(len),
+                },
+            );
         }
     }
 

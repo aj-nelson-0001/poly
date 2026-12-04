@@ -1,6 +1,6 @@
 # One Sieve, Six Backends
 
-**Status:** Experiment notes for Poly 2.0.0-preview.23
+**Status:** Experiment notes for Poly 2.0.0-preview.24
 
 This document records what happened when the same program — a sieve of
 Eratosthenes that prints the first N primes — was pushed through every backend
@@ -43,7 +43,7 @@ The unmodified program compiles and runs. Verified: `n = 1` prints `2`, `n = 10`
 ends at `29`, `n = 25` ends at `97`, and `n = 1000` ends at `7919`.
 
 ~~~bash
-poly --check Sieve.poly
+poly --target rust --check Sieve.poly
 # OK: 2 statements parsed, rust code compiles
 ~~~
 
@@ -190,8 +190,9 @@ echo 10 | poly --target subleq Sieve-subleq.poly
 
 ## Pitfalls that apply to every target
 
-- **`--check` defaults to the Rust backend.** `poly --check Sieve-asm.poly`
-  reports `rust code compiles` and hides asm-only errors; pass the target:
+- **`--check` needs an explicit target.** A bare `poly --check Sieve-asm.poly`
+  is rejected — it used to report `rust code compiles` and hide asm-only
+  errors — so always pass the target:
   `poly --target asm --check Sieve-asm.poly`.
 - **Only `rust` runs the program.** `--target c` builds a binary next to the
   source, `--target js` writes `.js`, and `--target subleq` writes `.subleq`.
@@ -227,10 +228,11 @@ the assembly backend resolves module-level `const`. `Sieve-c.poly` and
 `tests/sieve/run-sieve-tests.sh` fails if any of them regress; CI runs that
 script on Linux.
 
-Those fixes do not make `Sieve.poly` portable — array support is the real gap on
-`c`, `asm`, and `subleq`. The `--check` trap above still stands in the other
-direction: it defaults to Rust, so a bare `poly --check` says nothing about
-another target. With the target named, `--check` runs the same emitter as
-`--emit-*` and reports the same errors — an assembly program that redirects
-`put` to a file fails under both — so `--target asm --check Sieve-asm.poly` is a
-real gate for that backend.
+Those fixes do not make `Sieve.poly` portable — array support is the real gap.
+`asm` and `subleq` now accept fixed-size array declarations and indexed
+loads/stores, but `c` still has none, and `Sieve.poly` itself is left untouched
+as the Rust deliverable. Bare `poly --check` is now rejected, so it can no
+longer report success for the wrong backend. With the target named, `--check`
+runs the same emitter as `--emit-*` and reports the same errors — an assembly
+program that redirects `put` to a file fails under both — so `--target asm
+--check Sieve-asm.poly` is a real gate for that backend.

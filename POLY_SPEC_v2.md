@@ -181,6 +181,10 @@ poly --target js program.poly
 poly --target goose program.poly
 ~~~
 
+Rust is the default for builds and `--emit-*`, but `--check` must name its target:
+`poly --check --target rust program.poly`. A bare `poly --check` is rejected instead of defaulting to Rust, so a check
+cannot report on a backend the caller did not ask for.
+
 ### Explicit Foreign Signatures
 
 Opaque foreign calls remain valid for compatibility, but an explicit signature can make Poly check the interface before  \

@@ -3,6 +3,37 @@
 Working log of improvements made to the Poly compiler, playground, and tooling.
 Last updated: 2026-12-04.
 
+## Arrays on asm and SUBLEQ, and `--check` needs a target (2026-12-04)
+
+- **asm fixed-size arrays**: `var a Vec<i32> := [1, 2, 3]` reserves static
+  storage and `a[i]` / `a[i] := v` lower to indexed loads and stores with a
+  constant or register index. Zero-initialized literals are interned into one
+  shared zero block through `intern_zero_vector` instead of being repeated per
+  declaration, and a whole-array value is rejected with guidance rather than
+  emitted as a scalar. Covered by `supports_fixed_size_array_declarations`;
+  `cargo test -p poly-asm-codegen` is 34 tests.
+- **SUBLEQ fixed-size arrays**: the same declaration form works over 64-bit
+  cells. `Val::Array` and `Binding.len` carry the extent, and `array_load` /
+  `array_store` patch the operand word of the load or store instruction through
+  a label on the A field, because SUBLEQ has no indirect addressing. Indexes are
+  unchecked and whole-array assignment, comparison, and `put` are rejected. Five
+  new cases in `tests/run.rs` (22 tests in that suite).
+- **`--check` requires an explicit target**: `ParsedArgs.target_explicit`
+  records whether the user named a backend, and the `Command::Check` path exits
+  non-zero when they did not. It used to validate the Rust backend, so checking
+  an asm or SUBLEQ program could report success without touching the emitter the
+  caller meant. Covered by `check_without_an_explicit_target_refuses` (both flag
+  orders, plus the accepted `--check --target rust` form).
+- **Docs and preview.24 prep**: every doc that described the old default was
+  corrected (`README.md`, `POLY_QUICK_REFERENCE.md`, `POLY_SPEC_v2.md`,
+  `POLY_TARGET_EXPERIMENT_SIEVE.md`, `POLY_BACKEND_DEFECTS.md`,
+  `POLY_ROADMAP_v2.md`, the tetris and dclock READMEs), the array surface was
+  added to `POLY_V2_SUPPORT_MATRIX.md` and `POLY_SUBLEQ_BLOCKS.md`, and the
+  version moved to `2.0.0-preview.24` locally. The wasm rebuild, `Cargo.lock`
+  refresh, and tetris regeneration that `scripts/prepare_release.py` also does
+  were not run (no `wasm-opt`/network on this host), and nothing was committed,
+  tagged, or pushed.
+
 ## Backend defect fixes, regression tests, and CI coverage for the sieve (2026-12-04)
 
 - **DEF-1 fixed (`c`, high)**: plain `get` into a non-string destination is now

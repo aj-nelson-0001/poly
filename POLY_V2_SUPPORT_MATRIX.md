@@ -1,6 +1,6 @@
 # Poly v2 Support Matrix
 
-**Status:** Frozen preview contract, current through `2.0.0-preview.17`
+**Status:** Frozen preview contract, current through `2.0.0-preview.24`
 
 This matrix is the implementation contract for the current Rust, C, assembly, JavaScript, Goose, and SUBLEQ targets. A
 construct marked `Parsed` may exist in the parser and AST without being runnable on every backend. The Goose and SUBLEQ
@@ -13,7 +13,7 @@ every row.
 | Area | Rust target | C target | Asm target | JS target | Notes |
 |---|---|---|---|---|---|
 | Default target | Yes | No | No | No | Rust is selected unless `--target c`, `--target asm`, `--target js`, or `--target
-goose` is supplied. |
+goose` is supplied. `--check` is the exception: it requires an explicit `--target` and rejects a bare invocation. |
 | Native validation | `rustc` or temporary Cargo project | C11 compiler | GNU assembler + linker | `node --check` + execution |
 `POLY_CC` selects the C compiler for CLI checks/builds. The asm target emits and assembles x86-64 `.S` sources on Linux. The JS
 target emits ES2020 with no runtime dependencies. |
@@ -86,7 +86,8 @@ unmatched scrutinee. Asm treats the last arm as always-matching. Block arms and 
 C/JS/asm. |
 | `Option`/`Result` | Yes | No | No | No | |
 | Vectors | Yes | No | Limited | Limited | Asm vectors are static descriptor-backed data; `push`/`pop`/`len` switch to a
-growable in-place runtime (static bump arena). JS supports array literals and iteration. |
+growable in-place runtime (static bump arena). Asm also accepts fixed-size array declarations (`var a Vec<i32> := [1, 2, 3]`)
+with indexed loads and `a[i] := v` stores. JS supports array literals and iteration. |
 | Async/await and task spawning | Yes | No | No | No | Rust uses Tokio where required. |
 | SQLite `db_execute` | Yes | No | No | No | Generated Rust projects add `rusqlite` automatically. |
 | Network helpers | Yes | No | No | No | Rust helpers use Tokio TCP. |
@@ -110,8 +111,10 @@ placeholder silently.
 
 The SUBLEQ backend (`--target subleq`) is the sixth target: it lowers a scalar, loop-friendly Poly subset to SUBLEQ assembly,
 assembles it to 64-bit cell image, and runs it in a VM embedded in the compiler, so it needs no external toolchain.
-`#subleq ... #endsubleq` blocks are appended verbatim after the generated halt. There is no general-purpose type mapping:
-every integer annotation collapses to one 64-bit cell. The full supported surface, type mapping, rejection list, and
+`#subleq ... #endsubleq` blocks are appended verbatim after the generated halt. Fixed-size integer arrays are supported
+(`var a Vec<i32> := [1, 2, 3]`, indexed loads, `a[i] := v` stores) by patching the operand word of a load or store
+instruction, since SUBLEQ has no indirect addressing; indexes are not bounds-checked. There is no general-purpose type
+mapping: every integer annotation collapses to one 64-bit cell. The full supported surface, type mapping, rejection list, and
 diagnostic behavior are maintained in [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) against the implementation in
 `compiler/crates/poly-subleq-codegen/src/`.
 

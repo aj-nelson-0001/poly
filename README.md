@@ -105,6 +105,19 @@ Add `--strict` to reject calls to foreign functions that lack an explicit
 (the native compiler validates them), but strict mode makes Poly surface
 them, which is useful in CI.
 
+### What's New in 2.0.0-preview.24
+
+**Fixed-size arrays reach the assembly and SUBLEQ backends, and `--check` must
+name its target.** `var a Vec<i32> := [1, 2, 3]` with `a[i]` and `a[i] := v`
+now compiles for `--target asm` and `--target subleq`, so a small table no
+longer needs a foreign block; indexes are not bounds-checked, and only elements
+can be read or written, not whole arrays. A bare `poly --check file.poly` used
+to validate the Rust backend and is now rejected — pass
+`poly --check --target rust file.poly` for the same check.
+
+Download the Linux, macOS, Windows, and playground WASM builds from the
+[2.0.0-preview.24 release](https://github.com/aj-nelson-0001/poly/releases/tag/2.0.0-preview.24).
+
 ### What's New in 2.0.0-preview.23
 
 **The release notes' wasm size is generated, and each wait has its own limit.**
@@ -833,7 +846,7 @@ Use `poly --emit-rust file.poly` when you want the generated Rust on stdout. Fla
 | `poly <file.poly>` | Generate and build `rust_output/<program>/` with Cargo |
 | `poly --tokens <file>` | Print tokens and exit |
 | `poly --ast <file>` | Print AST and exit |
-| `poly --check <file>` | Validate code and verify the selected target compilation |
+| `poly --check --target <lang> <file>` | Validate code and verify the selected backend (the target must be named; a bare `--check` is rejected) |
 | `poly --strict <file>` | Also reject foreign calls without an explicit `extern <target> fn` declaration |
 | `poly --emit-rust <file>` | Print generated Rust to stdout |
 | `poly --intermediate-representation <file>` | Print the intermediate representation pipeline output (optimized Rust); `--ir`

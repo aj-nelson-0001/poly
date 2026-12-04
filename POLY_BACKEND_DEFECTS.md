@@ -1,7 +1,7 @@
 # Poly Backend Defects
 
 **Status:** all three defects are **fixed** in the development tree (2026-12-04,
-after 2.0.0-preview.23). Each entry keeps the original repro and observed output,
+after 2.0.0-preview.23 and shipping in 2.0.0-preview.24). Each entry keeps the original repro and observed output,
 then records the fix, the code that changed, and the regression test that covers
 it.
 
@@ -136,16 +136,19 @@ fn main()
 end fn
 ~~~
 
-This one was easy to miss because `--check` defaults to the Rust backend: plain
-`poly --check module_const.poly` reports `rust code compiles` and never touches
-the assembly emitter. Before the fix, only the target-named invocation reported
-the fault, since `--check` runs the selected backend rather than short-circuiting
-it:
+This one was easy to miss because `--check` then defaulted to the Rust backend:
+a bare `poly --check module_const.poly` reported `rust code compiles` and never
+touched the assembly emitter. At the time only the target-named invocation
+reported the fault, since `--check` runs the selected backend rather than
+short-circuiting it:
 
 ~~~bash
-poly --check module_const.poly               # OK: 2 statements parsed, rust code compiles
-poly --target asm --check module_const.poly  # Error: Undefined variable `COUNT`
+poly --check module_const.poly               # now: Error: --check needs an explicit --target ...
+poly --target asm --check module_const.poly  # before the fix: Error: Undefined variable `COUNT`
 ~~~
+
+A bare `--check` is now rejected, so this class of mistake fails loudly instead
+of validating the wrong backend.
 
 Expected: module-level constants folded the same way as function-scope ones.
 

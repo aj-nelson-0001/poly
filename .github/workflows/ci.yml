@@ -180,6 +180,16 @@ jobs:
           fi
           rm -f tests/js_target_tests.js
 
+      - name: Check and run the Sieve variants
+        # End-to-end coverage of the per-target Sieve programs: each variant
+        # uses only what its target supports (C: #c helpers over a u64 handle,
+        # JS: vector literals, asm: module-level consts). The runner builds in
+        # a mktemp directory and skips targets whose toolchain is absent, so
+        # the checkout stays clean and the step stays portable.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: POLY=./compiler/target/release/poly tests/sieve/run-sieve-tests.sh
+
   lint:
     name: Lint and documentation
     runs-on: ubuntu-latest

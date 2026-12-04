@@ -1,0 +1,72 @@
+# Sieve.poly — the first N primes, by sieve of Eratosthenes.
+#
+# Reads one integer (how many primes to find) from stdin, then prints that
+# many primes in ascending order.
+#
+# The sieve needs an upper bound before it can start, and the N-th prime has
+# no exact closed form, so the bound starts small and doubles until the sieve
+# yields at least N primes. Every re-sieve throws its results away, so the
+# final pass is the only one whose output is kept.
+
+# Sieve every integer up to `limit` and return the primes found, ascending.
+fn sieve(limit: i32): Vec<i32>
+    # is_composite[i] is true when i has been crossed off.
+    var is_composite Vec<bool> := []
+    var i i32 := 0
+    while i <= limit
+        is_composite.push(false)
+        i := i + 1
+    end while
+
+    is_composite[0] := true
+    is_composite[1] := true
+
+    # Crossing off from p * p is enough: every smaller multiple of p has a
+    # prime factor below p and was already crossed off by that factor.
+    var p i32 := 2
+    while p * p <= limit
+        if not is_composite[p]
+            var multiple i32 := p * p
+            while multiple <= limit
+                is_composite[multiple] := true
+                multiple := multiple + p
+            end while
+        end if
+        p := p + 1
+    end while
+
+    var primes Vec<i32> := []
+    var k i32 := 2
+    while k <= limit
+        if not is_composite[k]
+            primes.push(k)
+        end if
+        k := k + 1
+    end while
+    return primes
+end fn
+
+fn main()
+    put "How many primes? "
+    var count i32 := get --as i32
+
+    if count <= 0
+        warn "expected a positive number of primes"
+        return
+    end if
+
+    # Double the bound until it covers the request; 16 clears the first six.
+    var limit i32 := 16
+    var primes Vec<i32> := sieve(limit)
+    while primes.len() < count
+        limit := limit * 2
+        primes := sieve(limit)
+    end while
+
+    put "First " + count.to_string() + " primes:"
+    var i i32 := 0
+    while i < count
+        put primes[i]
+        i := i + 1
+    end while
+end fn

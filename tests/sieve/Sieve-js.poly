@@ -1,0 +1,44 @@
+# Sieve-js.poly — the sieve for Poly's JS target.
+#
+# Two backend limits shape this file. There are no method calls, so `.push` is
+# rejected and the crossing-off buffer has to be a fixed-size array literal;
+# and `get` is refused as browser-hostile, so the count is a local `var` and the
+# bound is baked in.
+#
+# 129 flags cover every prime up to 128, of which there are 31, so `count` is
+# clamped to 31 and cannot index past the end of the literal.
+#
+#   poly --target js Sieve-js.poly && node ./Sieve-js.js
+
+fn main()
+    var cap i32 := 31
+    var count i32 := 25
+    if count > cap
+        count := cap
+    end if
+
+    var flags Vec<bool> := [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]
+
+    var p i32 := 2
+    while p * p <= 128
+        if not flags[p]
+            var multiple i32 := p * p
+            while multiple <= 128
+                flags[multiple] := true
+                multiple := multiple + p
+            end while
+        end if
+        p := p + 1
+    end while
+
+    put "First primes:"
+    var printed i32 := 0
+    var k i32 := 2
+    while printed < count
+        if not flags[k]
+            put k
+            printed := printed + 1
+        end if
+        k := k + 1
+    end while
+end fn

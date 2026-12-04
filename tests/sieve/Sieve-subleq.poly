@@ -1,0 +1,44 @@
+# Sieve-subleq.poly — primes for Poly's SUBLEQ target.
+#
+# SUBLEQ collapses every integer to one 64-bit cell and rejects arrays, vectors
+# and stored strings, so like the assembly variant this trial-divides each
+# candidate instead of sieving. Unlike assembly it can read an integer from
+# stdin with a plain `get` (typed flags such as `--as i32` are rejected).
+#
+# Functions are inlined at each call site on this target, which also means an
+# early `return` is rejected — hence the flag instead of an early exit in
+# `is_prime`, and no early `return` in `main`.
+#
+#   poly --target subleq Sieve-subleq.poly
+
+fn is_prime(n: i32): bool
+    var prime bool := true
+    var d i32 := 2
+    while d * d <= n
+        if n mod d = 0
+            prime := false
+        end if
+        d := d + 1
+    end while
+    return prime
+end fn
+
+fn main()
+    put "How many primes?"
+    var count i32 := get
+
+    if count <= 0
+        put "expected a positive number of primes"
+    else
+        put "First primes:"
+        var found i32 := 0
+        var n i32 := 2
+        while found < count
+            if is_prime(n)
+                put n
+                found := found + 1
+            end if
+            n := n + 1
+        end while
+    end if
+end fn

@@ -107,6 +107,10 @@ struct CGenerator {
     /// bool classification in printf_parts.
     bool_functions: RefCell<std::collections::HashSet<String>>,
     bool_str_emitted: Cell<bool>,
+    /// Declared C return type of the body currently being rendered. A bare
+    /// `return` needs a value in a non-void function; the generated entry
+    /// point is `int main(void)`, so the default is `int`.
+    current_return_type: RefCell<String>,
 }
 
 impl CGenerator {
@@ -134,6 +138,7 @@ impl CGenerator {
             bool_variables: RefCell::new(std::collections::HashSet::new()),
             bool_functions: RefCell::new(std::collections::HashSet::new()),
             bool_str_emitted: Cell::new(false),
+            current_return_type: RefCell::new("int".to_string()),
         }
     }
 
@@ -391,6 +396,31 @@ impl CGenerator {
         Ok(format!("__poly_get_line({prompt})"))
     }
 
+    /// Reject a `get` whose destination is not a string.
+    ///
+    /// `get` lowers to a `char *` line reader and C has no implicit text to
+    /// number conversion, so `var n i32 := get` emitted
+    /// `int32_t n = __poly_get_line("");` — rejected by gcc
+    /// (-Wint-conversion), and a truncating pointer-to-int conversion
+    /// anywhere it was accepted. Poly has no string-to-int builtin, so the
+    /// only useful answer is an error that names the workaround.
+    fn reject_get_as_non_string(
+        &self,
+        target: &str,
+        type_name: &str,
+        value: Option<&Expression>,
+    ) -> Result<(), String> {
+        let Some(Expression::GetExpression(_)) = value else {
+            return Ok(());
+        };
+        if type_name == "const char *" || type_name == "char *" {
+            return Ok(());
+        }
+        Err(format!(
+            "C backend `get` reads one line of text, so `{target}` cannot hold it as `{type_name}`; declare it as a string and parse it in a #c helper (e.g. strtol)"
+        ))
+    }
+
     /// The shared stdin line-read helper, emitted once per translation unit.
     fn get_runtime(&self) -> &'static str {
         "/* Poly `get` runtime: read one line from stdin (without the newline). */\n\
@@ -444,9 +474,17 @@ impl CGenerator {
         }
         writeln!(result, "{} {}({}) {{", return_type, function.name, params)
             .map_err(|e| e.to_string())?;
-        for statement in function.body.as_deref().unwrap_or_default() {
-            self.statement_into(&mut result, 1, &statement.node)?;
-        }
+        // Record the declared return type for the duration of the body: a bare
+        // `return` is only legal as `return;` in a void function.
+        let previous = self.current_return_type.replace(return_type.clone());
+        let rendered = (|| -> Result<(), String> {
+            for statement in function.body.as_deref().unwrap_or_default() {
+                self.statement_into(&mut result, 1, &statement.node)?;
+            }
+            Ok(())
+        })();
+        *self.current_return_type.borrow_mut() = previous;
+        rendered?;
         writeln!(result, "}}").map_err(|e| e.to_string())?;
         Ok(result)
     }
@@ -550,6 +588,7 @@ impl CGenerator {
                     .map(|ty| self.ty(ty))
                     .transpose()?
                     .unwrap_or_else(|| self.inferred_type(value.as_ref()));
+                self.reject_get_as_non_string(name, &type_name, value.as_ref())?;
                 // Track 64-bit variables: printf of an int64_t needs %lld
                 // (an %d/%lld mismatch is undefined behavior and truncates).
                 if type_name == "int64_t" || type_name == "uint64_t" {
@@ -593,6 +632,7 @@ impl CGenerator {
                     .map(|ty| self.ty(ty))
                     .transpose()?
                     .unwrap_or_else(|| self.inferred_type(Some(value)));
+                self.reject_get_as_non_string(name, &type_name, Some(value))?;
                 if ty.as_ref().is_some_and(|ty| self.is_string_type(ty))
                     || self.is_string_valued(value)
                 {
@@ -623,6 +663,18 @@ impl CGenerator {
             }
             Statement::Assignment { target, value } => {
                 line_prefix(output);
+                // `get` yields text and C has no conversion for it, so storing
+                // it back into a non-string variable is the same defect as a
+                // non-string declaration (see reject_get_as_non_string).
+                if let (Expression::Identifier(name), Expression::GetExpression(_)) =
+                    (target, value)
+                {
+                    if !self.string_variables.borrow().contains(name) {
+                        return Err(format!(
+                            "C backend `get` reads one line of text, so `{name}` cannot hold it; declare it as a string and parse it in a #c helper (e.g. strtol)"
+                        ));
+                    }
+                }
                 // Assignment to a declared-`i64_t` variable keeps an integer
                 // `^` RHS at 64-bit width (same rule as the declaration).
                 let previous = self
@@ -972,8 +1024,15 @@ impl CGenerator {
                 line_prefix(output);
                 if let Some(value) = value {
                     writeln!(output, "return {};", self.expr(value)?).map_err(|e| e.to_string())?;
-                } else {
+                } else if self.current_return_type.borrow().as_str() == "void" {
                     output.push_str("return;\n");
+                } else {
+                    // Regression: a bare `return` emitted `return;` even in a
+                    // value-returning function, so `int main(void)` failed to
+                    // compile with -Wreturn-mismatch. `0` is the zero value for
+                    // every scalar C type this backend emits, including
+                    // `const char *` (a null pointer constant) and `double`.
+                    output.push_str("return 0;\n");
                 }
             }
             Statement::BreakStatement => {
@@ -2289,6 +2348,49 @@ mod tests {
         let output = transpile(&program)?;
         assert!(output.contains("double_value"));
         assert!(output.contains("int main(void)"));
+        Ok(())
+    }
+
+    #[test]
+    fn bare_return_emits_the_zero_value() -> Result<(), Box<dyn std::error::Error>> {
+        // Regression: a value-less `return` always emitted `return;`, which
+        // gcc rejects inside the generated `int main(void)`
+        // (-Wreturn-mismatch).
+        let output = generate("fn main()\n  put 1\n  return\nend fn")?;
+        assert!(output.contains("int main(void) {"), "{output}");
+        assert!(output.contains("return 0;"), "{output}");
+        // A void function keeps the value-less form: `return 0;` there would
+        // be the same mismatch in the other direction.
+        let output = generate("fn nothing()\n  return\nend fn\nfn main()\n  nothing()\nend fn")?;
+        assert!(output.contains("void nothing() {"), "{output}");
+        assert!(output.contains("return;"), "{output}");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_get_into_a_non_string_destination() -> Result<(), Box<dyn std::error::Error>> {
+        // Regression: `var n i32 := get` emitted
+        // `int32_t n = __poly_get_line("");` — a char* to int conversion that
+        // gcc rejects (-Wint-conversion) and that truncates the pointer
+        // wherever it compiled. C has no text-to-number conversion, so the
+        // only useful answer is an error naming the workaround.
+        let error = generate("var n i32 := get").err().unwrap_or_default();
+        assert!(error.contains("`get` reads one line of text"), "{error}");
+        assert!(
+            error.contains("`n`") && error.contains("int32_t"),
+            "{error}"
+        );
+        // Assigning back into a non-string variable is the same defect.
+        let error = generate("var n i32 := 0\nn := get\nput n")
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("`get` reads one line of text"), "{error}");
+        // String destinations are unaffected.
+        let output = generate("var line := get\nline := get unicode \"again: \"\nput line")?;
+        assert!(
+            output.contains("const char * line = __poly_get_line"),
+            "{output}"
+        );
         Ok(())
     }
 

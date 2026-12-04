@@ -1,0 +1,121 @@
+# Sieve-c.poly — the sieve for Poly's C target.
+#
+# The C backend has no vectors, no `get --as i32`, and no integer parsing, so
+# the crossing-off buffer and the stdin read live in a `#c` block and Poly
+# keeps only the control flow. The buffer is passed around as a u64 handle
+# (a pointer in disguise) rather than as a Poly pointer type.
+#
+#   poly --target c Sieve-c.poly
+
+extern c fn read_prime_count(): i32
+extern c fn flags_new(limit: i32): u64
+extern c fn flags_get(flags: u64, i: i32): bool
+extern c fn flags_set(flags: u64, i: i32, v: bool): i32
+extern c fn flags_free(flags: u64): i32
+
+#c
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/* One line of stdin as a count, or 0 when the line is empty or not a number. */
+int32_t read_prime_count(void) {
+    char line[64];
+    fputs("How many primes? ", stdout);
+    fflush(stdout);
+    if (fgets(line, sizeof line, stdin) == NULL) {
+        return 0;
+    }
+    char *end = NULL;
+    long value = strtol(line, &end, 10);
+    if (end == line || value < 0 || value > 100000000L) {
+        return 0;
+    }
+    return (int32_t)value;
+}
+
+/* limit + 1 zero bytes, as an opaque handle. */
+uint64_t flags_new(int32_t limit) {
+    return (uint64_t)(uintptr_t)calloc((size_t)limit + 1, 1);
+}
+
+bool flags_get(uint64_t flags, int32_t i) {
+    return ((const unsigned char *)(uintptr_t)flags)[i] != 0;
+}
+
+int32_t flags_set(uint64_t flags, int32_t i, bool v) {
+    ((unsigned char *)(uintptr_t)flags)[i] = v ? 1 : 0;
+    return 0;
+}
+
+int32_t flags_free(uint64_t flags) {
+    free((void *)(uintptr_t)flags);
+    return 0;
+}
+#endc
+
+# Sieve up to `limit` and return the buffer of crossed-off flags.
+fn sieve(limit: i32): u64
+    var flags u64 := flags_new(limit)
+    flags_set(flags, 0, true)
+    flags_set(flags, 1, true)
+
+    var p i32 := 2
+    while p * p <= limit
+        if not flags_get(flags, p)
+            var multiple i32 := p * p
+            while multiple <= limit
+                flags_set(flags, multiple, true)
+                multiple := multiple + p
+            end while
+        end if
+        p := p + 1
+    end while
+    return flags
+end fn
+
+# How many primes are at or below `limit`.
+fn count_primes(limit: i32): i32
+    var flags u64 := sieve(limit)
+    var total i32 := 0
+    var k i32 := 2
+    while k <= limit
+        if not flags_get(flags, k)
+            total := total + 1
+        end if
+        k := k + 1
+    end while
+    flags_free(flags)
+    return total
+end fn
+
+fn main()
+    var count i32 := read_prime_count()
+
+    # A bare `return` lowers to `return 0;` inside the generated `int main(void)`.
+    # It used to emit `return;`, which gcc rejects as a return-type mismatch.
+    if count <= 0
+        put "expected a positive number of primes"
+        return
+    else
+        # Double the bound until it covers the request; 16 clears the first six.
+        var limit i32 := 16
+        while count_primes(limit) < count
+            limit := limit * 2
+        end while
+
+        put "First primes:"
+        var flags u64 := sieve(limit)
+        var printed i32 := 0
+        var k i32 := 2
+        while printed < count
+            if not flags_get(flags, k)
+                put k
+                printed := printed + 1
+            end if
+            k := k + 1
+        end while
+        flags_free(flags)
+    end if
+end fn

@@ -1,0 +1,35 @@
+# Sieve-asm.poly — primes for Poly's x86-64 assembly target.
+#
+# The assembly backend supports only scalar assignment, so there are no arrays
+# and no sieve: each candidate is trial-divided instead. It has no input, so the
+# count is a module-level `const` — edit PRIME_COUNT and re-run. That const is
+# also the regression test for module-level const resolution: it used to fail
+# with `Undefined variable `PRIME_COUNT`` when referenced inside `main`.
+#
+#   ./run-sieve-asm.sh                        # emits, links and runs it
+
+const PRIME_COUNT := 10
+
+fn is_prime(n: i32): bool
+    var d i32 := 2
+    while d * d <= n
+        if n mod d = 0
+            return false
+        end if
+        d := d + 1
+    end while
+    return true
+end fn
+
+fn main()
+    put "First primes:"
+    var found i32 := 0
+    var n i32 := 2
+    while found < PRIME_COUNT
+        if is_prime(n)
+            put n
+            found := found + 1
+        end if
+        n := n + 1
+    end while
+end fn

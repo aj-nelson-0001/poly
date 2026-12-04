@@ -1,0 +1,97 @@
+# Sieve-goose.poly — the same sieve, written for Poly's Goose target.
+#
+# Identical to Sieve.poly except for the input step: the Goose backend rejects
+# `get`, and also `warn`, so the prompt and the stdin read live in a `#goose`
+# block and the error path uses `put`. Build and run with:
+#
+#   poly --target goose Sieve-goose.poly
+#
+# The sieve needs an upper bound before it can start, and the N-th prime has
+# no exact closed form, so the bound starts small and doubles until the sieve
+# yields at least N primes. Every re-sieve throws its results away, so the
+# final pass is the only one whose output is kept.
+
+extern goose fn read_prime_count(): i32
+
+#goose
+import std;
+import os;
+
+// One line of stdin as an integer, or 0 when the line is missing or is not a
+// number. `read_line` strips the newline and returns false at end of input.
+fn read_prime_count() -> i32 {
+    write_stdout("How many primes? ");
+    flush_stdout();
+    var line: u8[>..] = [];
+    if (!read_line(line)) {
+        return 0;
+    }
+    let n, ok = parse_int(trim(line));
+    if (!ok) {
+        return 0;
+    }
+    return n as i32;
+}
+#endgoose
+
+# Sieve every integer up to `limit` and return the primes found, ascending.
+fn sieve(limit: i32): Vec<i32>
+    # is_composite[i] is true when i has been crossed off.
+    var is_composite Vec<bool> := []
+    var i i32 := 0
+    while i <= limit
+        is_composite.push(false)
+        i := i + 1
+    end while
+
+    is_composite[0] := true
+    is_composite[1] := true
+
+    # Crossing off from p * p is enough: every smaller multiple of p has a
+    # prime factor below p and was already crossed off by that factor.
+    var p i32 := 2
+    while p * p <= limit
+        if not is_composite[p]
+            var multiple i32 := p * p
+            while multiple <= limit
+                is_composite[multiple] := true
+                multiple := multiple + p
+            end while
+        end if
+        p := p + 1
+    end while
+
+    var primes Vec<i32> := []
+    var k i32 := 2
+    while k <= limit
+        if not is_composite[k]
+            primes.push(k)
+        end if
+        k := k + 1
+    end while
+    return primes
+end fn
+
+fn main()
+    var count i32 := read_prime_count()
+
+    if count <= 0
+        put "expected a positive number of primes"
+        return
+    end if
+
+    # Double the bound until it covers the request; 16 clears the first six.
+    var limit i32 := 16
+    var primes Vec<i32> := sieve(limit)
+    while primes.len() < count
+        limit := limit * 2
+        primes := sieve(limit)
+    end while
+
+    put "First " + count.to_string() + " primes:"
+    var i i32 := 0
+    while i < count
+        put primes[i]
+        i := i + 1
+    end while
+end fn

@@ -36,6 +36,29 @@ enum Location {
 /// `\n` inside .ascii as the same 0x0a, so the length matches on both sides.
 const STR_ARENA_FULL_MSG: &str = "poly: string arena exhausted\n";
 
+/// Fold a module-level `const` initializer down to one integer immediate.
+///
+/// Module-level consts are referenced from function bodies, which are emitted
+/// before the const's own declaration runs, so the value has to be available
+/// at translation time. Only integer and bool literals (optionally negated)
+/// qualify: the backend has no constant-expression evaluator, and a string
+/// const lives in its own `.data` label rather than in a scalar slot. Anything
+/// else keeps the existing `Undefined variable` error.
+fn const_int_value(expression: &Expression) -> Option<i64> {
+    match expression {
+        Expression::IntLiteral(raw) => parse_int_literal_i64(raw),
+        Expression::BoolLiteral(value) => Some(i64::from(*value)),
+        Expression::UnaryOp {
+            op: UnaryOp::Neg,
+            expr,
+        } => match expr.as_ref() {
+            Expression::IntLiteral(raw) => parse_int_literal_i64(raw).map(|value| -value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 struct StackFrame {
     next_offset: u32,
     locals: std::collections::HashMap<String, Location>,
@@ -174,6 +197,10 @@ struct AsmGenerator {
     /// Set while rendering a declared-`i64`/`u64` initializer (or an
     /// assignment to one) so an integer `^` computes at 64-bit width.
     power_i64_context: std::cell::Cell<bool>,
+    /// Module-level `const` names folded to their integer value. Function
+    /// bodies are emitted before `_start` declares the const in its own
+    /// frame, so a lookup inside a function must be answerable from here.
+    module_const_ints: std::collections::HashMap<String, i64>,
 }
 
 impl AsmGenerator {
@@ -196,6 +223,7 @@ impl AsmGenerator {
             uses_print_nobuf: false,
             current_return_struct: None,
             power_i64_context: std::cell::Cell::new(false),
+            module_const_ints: std::collections::HashMap::new(),
         }
     }
 
@@ -313,6 +341,7 @@ impl AsmGenerator {
         // to a call result (`var a := make()`) can resolve struct types.
         self.return_structs.clear();
         self.return_strings.clear();
+        self.module_const_ints.clear();
         for statement in &program.statements {
             match &statement.node {
                 Statement::StructDeclaration(decl) => {
@@ -330,6 +359,16 @@ impl AsmGenerator {
                         tags.insert(name, i as i64);
                     }
                     self.enums.insert(decl.name.clone(), EnumInfo { tags });
+                }
+                // A module-level `const` is declared by a statement that runs
+                // inside `_start`, which is emitted after every function body,
+                // so a reference from inside a function found no slot and
+                // failed with `Undefined variable`. Folding immediate values
+                // into a table makes them visible everywhere.
+                Statement::ConstDeclaration { name, value } => {
+                    if let Some(folded) = const_int_value(value) {
+                        self.module_const_ints.insert(name.clone(), folded);
+                    }
                 }
                 Statement::FunctionDeclaration(func) => {
                     if let Some(TypeAnnotation::Named(type_name)) = &func.return_type {
@@ -1645,9 +1684,20 @@ impl AsmGenerator {
                 self.emit_string_addr(&label, loc);
                 Ok(loc)
             }
-            Expression::Identifier(name) => frame
-                .get(name)
-                .ok_or_else(|| format!("Undefined variable `{name}`")),
+            Expression::Identifier(name) => {
+                if let Some(loc) = frame.get(name) {
+                    return Ok(loc);
+                }
+                // A module-level `const` has no slot in a function body's
+                // frame: functions are emitted before `_start` runs the
+                // const's own declaration. Fold it to an immediate instead.
+                if let Some(value) = self.module_const_ints.get(name).copied() {
+                    let loc = frame.allocate(&format!("__const_{name}"));
+                    self.emit_store_const(loc, value);
+                    return Ok(loc);
+                }
+                Err(format!("Undefined variable `{name}`"))
+            }
             Expression::BinaryOp { op, left, right } => {
                 // String concatenation has two cases:
                 //   - put position: emit_put/emit_string_typed_put stream the
@@ -3466,6 +3516,20 @@ mod tests {
         assert_eq!(asm_escape("\u{1}f"), "\\001f");
         assert_eq!(asm_escape("\u{1}7"), "\\0017");
         assert_eq!(asm_escape("héllo→"), "héllo→");
+    }
+
+    #[test]
+    fn module_level_const_resolves_inside_functions() -> Result<(), Box<dyn std::error::Error>> {
+        // Regression: `const COUNT := 10` at module scope only got a stack
+        // slot while `_start` was emitted, which runs after every function
+        // body, so a reference inside `fn main` failed to compile with
+        // `Undefined variable `COUNT``.
+        let output = transpile_source("const COUNT := 10\nfn main()\nput COUNT\nend fn")?;
+        assert!(output.contains("movq $10, -"), "{output}");
+        // Negated immediates fold too.
+        let output = transpile_source("const BASE := -3\nfn main()\nput BASE\nend fn")?;
+        assert!(output.contains("movq $-3, -"), "{output}");
+        Ok(())
     }
 
     fn transpile_source(source: &str) -> Result<String, String> {

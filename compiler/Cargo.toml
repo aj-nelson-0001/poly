@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/aj-nelson-0001/poly"

@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "poly-asm-codegen"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "poly-c-codegen"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "poly-cli"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "anyhow",
  "criterion",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "poly-goose-codegen"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "poly-intermediate-representation"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "poly-js-codegen"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",
@@ -379,14 +379,14 @@ dependencies = [
 
 [[package]]
 name = "poly-lexer"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "poly-lsp"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "poly-parser"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "thiserror",
@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "poly-subleq-codegen"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "poly-transpiler"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-asm-codegen",
  "poly-c-codegen",
@@ -427,14 +427,14 @@ dependencies = [
 
 [[package]]
 name = "poly-types"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "poly-wasm"
-version = "2.0.0-preview.23"
+version = "2.0.0-preview.24"
 dependencies = [
  "poly-lexer",
  "poly-parser",

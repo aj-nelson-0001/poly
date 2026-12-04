@@ -2,10 +2,27 @@
 
 **Status:** Preview release candidate documentation
 
-Poly 2.0.0-preview.23 is a release-tooling release: the language surface is unchanged from preview.22, the release
-that first published through the driver. Rust remains the default and most complete backend. C is an
+Poly 2.0.0-preview.24 is a language-surface release: fixed-size arrays reach the assembly and SUBLEQ backends, and
+`--check` now refuses to run without an explicit `--target` instead of validating Rust behind the caller's back. Rust
+remains the default and most complete backend. C is an
 intentionally narrow C11 orchestration backend, a Linux x86-64 assembly target is available through `--target asm` from the CLI, a JavaScript
 target through `--target js`, a Goose target through `--target goose`, and C++ syntax is reserved and explicitly rejected.
+
+## What's New in 2.0.0-preview.24
+
+- **Fixed-size arrays reach the assembly and SUBLEQ backends.**
+  `var a Vec<i32> := [1, 2, 3]` with `a[i]` and `a[i] := v` now compiles for
+  both, so a program that indexes a small table no longer needs a `#asm` or
+  `#subleq` escape hatch. Indexes may be constants or computed values. The
+  SUBLEQ backend has no indirect addressing, so a load or store patches the
+  operand word of its own instruction; indexes are not bounds-checked on either
+  backend. A whole array cannot be assigned, compared, or `put` — only elements
+  can — and the CLI annotation is `Vec<T>`, not `[T; N]`.
+- **`--check` must name its target.** A bare `poly --check file.poly` used to
+  validate the Rust backend, so `poly --check Sieve-asm.poly` could report
+  success without ever running the assembly emitter. It now exits non-zero and
+  names `poly --check --target rust file.poly`. Rust is still the default for
+  builds and `--emit-*`; only the check path requires the flag.
 
 ## What's New in 2.0.0-preview.23
 

@@ -4,8 +4,22 @@ All notable changes to the Poly language compiler will be documented in this fil
 
 ## [Unreleased]
 
+## [2.0.0-preview.24] - 2026-12-04
+
 ### Added
 
+- **Fixed-size arrays on the assembly backend.** `var a Vec<i32> := [1, 2, 3]`
+  now reserves static storage, and `a[i]` / `a[i] := v` lower to indexed loads
+  and stores with either a constant or a register index. Zero-initialized array
+  literals share one interned zero block instead of repeating it per
+  declaration. A whole-array value is still rejected with guidance rather than
+  silently emitted as a scalar, and `[T; N] := [...]` stays rejected — the CLI
+  form is the `Vec<T>` annotation.
+- **Fixed-size arrays on the SUBLEQ backend.** The same declaration form works
+  over 64-bit cells: a load or store patches the operand word of its own
+  instruction, which is the only way to address memory without indirection.
+  Indexes are not bounds-checked, and a whole-array assignment, comparison, or
+  `put` is rejected.
 - **A sixth target: SUBLEQ.** `--target subleq` lowers a scalar, loop-friendly
   Poly subset (integers, booleans, arithmetic, comparisons, `if`/`while`,
   numeric and infinite loops, and non-recursive functions inlined per call
@@ -17,6 +31,15 @@ All notable changes to the Poly language compiler will be documented in this fil
   runnable layout. `#subleq` blocks are appended verbatim after the generated
   halt; the supported surface, type mapping, and rejections are documented in
   `POLY_SUBLEQ_BLOCKS.md`.
+
+### Changed
+
+- **`--check` requires an explicit `--target`.** A bare `poly --check file.poly`
+  used to validate the Rust backend, so checking an asm or SUBLEQ program could
+  report success without ever running the backend the caller meant. It now exits
+  non-zero with a message naming `poly --check --target rust file.poly`. Rust
+  remains the default for builds and `--emit-*`, and every in-repo call site
+  already passed a target, so the example and CI runners were unaffected.
 
 ## [2.0.0-preview.23] - 2026-11-25
 

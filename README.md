@@ -8,14 +8,15 @@
 (https://github.com/aj-nelson-0001/poly/actions/workflows/release.yml)
 ![Version](https://img.shields.io/badge/version-2.0--preview-green)
 ![Status](https://img.shields.io/badge/status-Active%20Development-blue)
-![Backend](https://img.shields.io/badge/backends-Rust%20%7C%20C%20%7C%20Asm%20%7C%20JS%20%7C%20Goose-black)
+![Backend](https://img.shields.io/badge/backends-Rust%20%7C%20C%20%7C%20Asm%20%7C%20JS%20%7C%20Goose%20%7C%20SUBLEQ-black)
 
 ## Overview
 
 Poly is a **thin syntax layer over any systems language.** It handles the simple, boilerplate-heavy parts of programming with
 an
 assembly-inspired syntax. For target-specific or advanced work, users provide definitions in foreign language blocks (`#rust`,
-`#c`, `#asm`, `#js`, or `#goose`). The parser models additional Rust-oriented constructs, but the supported backend and target
+`#c`, `#asm`, `#js`, `#goose`, or `#subleq`). The parser models additional Rust-oriented constructs, but the supported
+backend and target
 determine what is runnable.
 
 **Key principle:** Foreign blocks provide target-language definitions. Poly provides the orchestration. Foreign blocks must be
@@ -59,11 +60,12 @@ Foreign blocks provide target-language definitions at file scope. Poly does not 
 compiler validates them. Poly owns the generated entry point (`fn main()` for Rust or `int main(void)` for C).
 
 This model currently supports `#rust` for Rust, `#c` for C, `#asm` for
-Linux x86-64 assembly, `#js` for JavaScript, and `#goose` for Goose. Optional
+Linux x86-64 assembly, `#js` for JavaScript, `#goose` for Goose, and `#subleq` for SUBLEQ assembly. Optional
 `extern rust fn ...`, `extern c fn ...`, `extern asm fn ...`,
 `extern js fn ...`, and `extern goose fn ...` declarations add Poly-side
 interface checks for foreign calls. `#cpp` syntax is reserved and rejected
-until a C++ backend is designed.
+until a C++ backend is designed. The SUBLEQ target accepts `#subleq` blocks
+as inert appended assembly and rejects `extern` declarations.
 
 See [POLY_SPEC_v2.md](POLY_SPEC_v2.md) for the full specification, [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md)
 for  \
@@ -82,7 +84,7 @@ the frozen target contract, and [POLY_ROADMAP_v2.md](POLY_ROADMAP_v2.md) for the
 ## What's New in v2.0 Preview
 
 Poly 2.0 adds target selection with `--target rust`, `--target c`,
-`--target asm`, `--target js`, and `--target goose`. Foreign
+`--target asm`, `--target js`, `--target goose`, and `--target subleq`. Foreign
 blocks are selected by the target, emitted at file scope, and kept
 opaque to Poly's type checker; the native target compiler validates them.
 
@@ -660,6 +662,7 @@ Poly/
         ├── poly-asm-codegen/          # x86-64 assembly backend (--target asm)
         ├── poly-js-codegen/           # JavaScript backend (--target js)
         ├── poly-goose-codegen/        # Goose backend (--target goose)
+        ├── poly-subleq-codegen/       # SUBLEQ backend (--target subleq)
         ├── poly-wasm/                 # WebAssembly bindings for the playground
         ├── poly-lsp/                  # Dependency-free JSON-RPC language server
         └── poly-cli/                  # Command-line interface
@@ -685,6 +688,7 @@ Poly/
 | [Grammar](POLY_GRAMMAR.md) | Compact v2 grammar accepted by the parser |
 | [Support Matrix](POLY_V2_SUPPORT_MATRIX.md) | Frozen per-target feature contract |
 | [Goose Backend](POLY_GOOSE_BLOCKS.md) | Goose target scope and `#goose` block behavior |
+| [SUBLEQ Backend](POLY_SUBLEQ_BLOCKS.md) | SUBLEQ target scope and `#subleq` block behavior |
 | [Documentation Index](POLY_DOCUMENTATION_INDEX.md) | Maintained vs. historical documents |
 
 ---
@@ -692,7 +696,8 @@ Poly/
 ## Transpilation
 
 Poly currently targets Rust by default and supports documented C11, assembly, JavaScript, and Goose orchestration subsets with  \
-`--target c`, `--target asm`, `--target js`, and `--target goose`. Every supported Poly construct has a direct equivalent in the
+`--target c`, `--target asm`, `--target js`, `--target goose`, and `--target subleq`. Every supported Poly construct has a
+direct equivalent in the
 selected target:
 
 | Poly | Rust |
@@ -837,8 +842,8 @@ is an alias |
 | `poly --format <file>` | Format output with rustfmt |
 | `poly --diff <file>` | Show diff between unformatted and formatted |
 | `poly --watch <file>` | Watch file and re-transpile on changes |
-| `poly --project <dir> <file>` | Generate a target project: a Rust Cargo project, or a C, asm, or JS project with the matching
-`--target` |
+| `poly --project <dir> <file>` | Generate a target project: a Rust Cargo project, or a C, asm, JS, Goose, or SUBLEQ project
+with the matching `--target` |
 | `poly --repl` | Start interactive REPL |
 | `poly --help` | Show help message |
 | `poly --version` | Show version information |
@@ -853,6 +858,9 @@ is an alias |
 | `poly --target goose --emit-goose file.poly` | Emit Goose source to stdout |
 | `poly --target goose file.poly` | Emit Goose source and run it with `goose run` |
 | `poly --target goose --check file.poly` | Validate the Goose backend (requires the `goose` toolchain on `PATH`)
+| `poly --target subleq --emit-subleq file.poly` | Print generated SUBLEQ assembly to stdout |
+| `poly --target subleq file.poly` | Emit assembly, assemble it, and run it in the embedded VM |
+| `poly --target subleq --check file.poly` | Validate the SUBLEQ backend without running the program |
 
 ---
 

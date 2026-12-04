@@ -10,6 +10,7 @@
 mod repl;
 
 use std::io;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -23,6 +24,7 @@ enum Target {
     Asm,
     Js,
     Goose,
+    Subleq,
 }
 
 impl Target {
@@ -35,8 +37,9 @@ impl Target {
             "asm" | "s" | "S" => Ok(Target::Asm),
             "js" | "mjs" => Ok(Target::Js),
             "goose" => Ok(Target::Goose),
+            "subleq" => Ok(Target::Subleq),
             other => bail!(
-                "Unknown target '{}'. Supported targets: rust, c, asm, js, goose",
+                "Unknown target '{}'. Supported targets: rust, c, asm, js, goose, subleq",
                 other
             ),
         }
@@ -52,6 +55,7 @@ impl Target {
             // Goose emits Goose source, which uses the `.goose` extension
             // (see github.com/aardappel/goose).
             Target::Goose => "goose",
+            Target::Subleq => "subleq",
         }
     }
 
@@ -63,6 +67,7 @@ impl Target {
             Target::Asm => "asm",
             Target::Js => "js",
             Target::Goose => "goose",
+            Target::Subleq => "subleq",
         }
     }
 }
@@ -136,6 +141,7 @@ fn parse_args(raw_args: &[String]) -> Result<ParsedArgs> {
             "--emit-asm" => emit_target = Some(Target::Asm),
             "--emit-js" => emit_target = Some(Target::Js),
             "--emit-goose" => emit_target = Some(Target::Goose),
+            "--emit-subleq" => emit_target = Some(Target::Subleq),
             "--intermediate-representation" | "--ir" => {
                 command = Some(Command::IntermediateRepresentation)
             }
@@ -227,7 +233,7 @@ fn main() -> Result<()> {
         eprintln!();
         eprintln!("Options:");
         eprintln!(
-            "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose)"
+            "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose, subleq)"
         );
         eprintln!("  --strict          Reject foreign calls without an explicit `extern <target> fn` declaration");
         eprintln!("  --tokens          Print tokens and exit");
@@ -238,6 +244,7 @@ fn main() -> Result<()> {
         eprintln!("  --emit-asm        Print transpiled x86-64 assembly instead of compiling");
         eprintln!("  --emit-js         Print transpiled JavaScript instead of compiling");
         eprintln!("  --emit-goose      Print transpiled Goose instead of compiling");
+        eprintln!("  --emit-subleq     Print transpiled SUBLEQ assembly instead of compiling");
         eprintln!(
             "  --intermediate-representation  Print the IR pipeline output (rust target only)"
         );
@@ -271,7 +278,7 @@ fn main() -> Result<()> {
             println!();
             println!("Options:");
             println!(
-                "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose)"
+                "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose, subleq)"
             );
             println!("  --strict          Reject foreign calls without an explicit `extern <target> fn` declaration");
             println!("  --tokens          Print tokens and exit");
@@ -282,6 +289,7 @@ fn main() -> Result<()> {
             println!("  --emit-asm        Print transpiled x86-64 assembly instead of compiling");
             println!("  --emit-js         Print transpiled JavaScript instead of compiling");
             println!("  --emit-goose      Print transpiled Goose instead of compiling");
+            println!("  --emit-subleq     Print transpiled SUBLEQ assembly instead of compiling");
             println!(
                 "  --intermediate-representation  Print the IR pipeline output (rust target only)"
             );
@@ -305,6 +313,9 @@ fn main() -> Result<()> {
             println!("  asm               Transpile to x86-64 assembly (Linux syscalls)");
             println!("  js                Transpile to JavaScript (Node / browser)");
             println!("  goose             Transpile to Goose (github.com/aardappel/goose)");
+            println!(
+                "  subleq            Transpile to SUBLEQ assembly and run it in the embedded VM"
+            );
             Ok(())
         }
         Command::Version => {
@@ -485,6 +496,7 @@ fn main() -> Result<()> {
                                 // Goose emits Goose source, validated by the
                                 // `goose` compiler's typechecker.
                                 Target::Goose => verify_goose_compiles(&code),
+                                Target::Subleq => verify_subleq_compiles(&code),
                             };
                             match compile_result {
                                 Ok(_) => println!(
@@ -620,6 +632,14 @@ fn main() -> Result<()> {
                     generate_goose_project(&source_path, &output_dir)?;
                     println!(
                         "Generated Goose project at {} (source: {})",
+                        output_dir.display(),
+                        source_path.display()
+                    );
+                }
+                Target::Subleq => {
+                    generate_subleq_project(&source_path, &output_dir)?;
+                    println!(
+                        "Generated SUBLEQ project at {} (source: {})",
                         output_dir.display(),
                         source_path.display()
                     );
@@ -811,6 +831,27 @@ fn main() -> Result<()> {
                             "Warning: could not run {goose} (set POLY_GOOSE to override): {error}"
                         ),
                     }
+                }
+                Target::Subleq => {
+                    let output_path = custom_output
+                        .clone()
+                        .unwrap_or_else(|| default_subleq_output_path(&path));
+                    let source = std::fs::read_to_string(&path)
+                        .with_context(|| format!("Failed to read file: {}", path.display()))?;
+                    warn_dependencies_ignored(&source, &target);
+                    let code = poly_transpiler::Transpiler::new()
+                        .transpile_subleq_checked(&source)
+                        .map_err(|e| anyhow::anyhow!(e))?;
+                    std::fs::write(&output_path, &code)
+                        .with_context(|| format!("Failed to write {}", output_path.display()))?;
+                    let image = assemble_subleq(&code)?;
+                    println!(
+                        "Generated {} -> {} ({} words)",
+                        path.display(),
+                        output_path.display(),
+                        image.len()
+                    );
+                    run_subleq_image(&image)?;
                 }
             }
             Ok(())
@@ -1503,6 +1544,62 @@ fn default_asm_output_path(source_path: &Path) -> PathBuf {
     output
 }
 
+fn default_subleq_output_path(source_path: &Path) -> PathBuf {
+    let mut output = source_path.to_path_buf();
+    output.set_extension(Target::Subleq.extension());
+    output
+}
+
+/// Assemble generated SUBLEQ text, joining every diagnostic into one message.
+fn assemble_subleq(code: &str) -> Result<poly_subleq_codegen::Image> {
+    poly_subleq_codegen::assemble(code).map_err(|errors| {
+        anyhow::anyhow!(errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"))
+    })
+}
+
+fn verify_subleq_compiles(code: &str) -> Result<()> {
+    assemble_subleq(code).map(|_| ())
+}
+
+/// Write-through stdout: SUBLEQ programs can prompt before reading input, and
+/// Rust's line-buffered stdout would otherwise hold a prompt without a newline.
+struct FlushWriter<W: io::Write>(W);
+
+impl<W: io::Write> io::Write for FlushWriter<W> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let written = self.0.write(buffer)?;
+        self.0.flush()?;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// Run an assembled image against the process's stdin/stdout.
+fn run_subleq_image(image: &poly_subleq_codegen::Image) -> Result<()> {
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    let mut output = FlushWriter(io::stdout());
+    // A SUBLEQ program is unbounded, so cap the run to surface a runaway loop
+    // instead of hanging the terminal forever.
+    let outcome = poly_subleq_codegen::execute(image, &mut input, &mut output, 100_000_000)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    output.flush().context("Failed to flush stdout")?;
+    if !outcome.halted() {
+        bail!(
+            "SUBLEQ program did not halt after {} steps",
+            outcome.steps()
+        );
+    }
+    Ok(())
+}
+
 /// Generate a standalone assembly project from a Poly source file.
 fn generate_asm_project(source_path: &Path, output_dir: &Path) -> Result<()> {
     if source_path
@@ -1690,6 +1787,67 @@ Generated from `{}`.\n\
 \n\
 ```\n\
 goose run main.goose\n\
+```\n",
+        source_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    );
+    std::fs::write(output_dir.join("README.md"), &readme)
+        .with_context(|| format!("Failed to write README.md in {}", output_dir.display()))?;
+    Ok(())
+}
+
+/// Generate a standalone SUBLEQ project from a Poly source file: the emitted
+/// assembly, the original Poly source, and a README. There is no external
+/// toolchain to invoke; `poly main.poly` reassembles and runs it in the
+/// embedded VM.
+fn generate_subleq_project(source_path: &Path, output_dir: &Path) -> Result<()> {
+    if source_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        != Some("poly")
+    {
+        bail!(
+            "Source file must have a .poly extension: {}",
+            source_path.display()
+        );
+    }
+    let source = std::fs::read_to_string(source_path)
+        .with_context(|| format!("Failed to read source file: {}", source_path.display()))?;
+    let code = poly_transpiler::Transpiler::new()
+        .transpile_subleq_checked(&source)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    warn_dependencies_ignored(&source, &Target::Subleq);
+    if output_dir.exists() && output_dir.read_dir()?.next().is_some() {
+        bail!(
+            "Refusing to overwrite existing files in {}",
+            output_dir.display()
+        );
+    }
+    std::fs::create_dir_all(output_dir).with_context(|| {
+        format!(
+            "Failed to create project directory: {}",
+            output_dir.display()
+        )
+    })?;
+    std::fs::write(output_dir.join("main.subleq"), &code)
+        .with_context(|| format!("Failed to write main.subleq in {}", output_dir.display()))?;
+    std::fs::copy(source_path, output_dir.join("main.poly"))
+        .with_context(|| format!("Failed to copy source into {}", output_dir.display()))?;
+    let readme = format!(
+        "# Poly SUBLEQ project\n\n\
+Generated from `{}`.\n\n\
+`main.subleq` is SUBLEQ assembly: each instruction subtracts one cell from\n\
+another and branches when the result is zero or negative.\n\n\
+## Run\n\n\
+```\n\
+poly main.poly\n\
+```\n\n\
+This reassembles `main.poly` and runs it in the embedded SUBLEQ VM.\n\n\
+## Print the assembly\n\n\
+```\n\
+poly --emit-subleq main.poly\n\
 ```\n",
         source_path
             .file_name()

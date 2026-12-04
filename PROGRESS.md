@@ -1,7 +1,73 @@
 # Poly — Session Progress
 
 Working log of improvements made to the Poly compiler, playground, and tooling.
-Last updated: 2026-11-24.
+Last updated: 2026-12-04.
+
+## Backend defect fixes, regression tests, and CI coverage for the sieve (2026-12-04)
+
+- **DEF-1 fixed (`c`, high)**: plain `get` into a non-string destination is now
+  rejected at transpile time instead of emitting `int32_t n = __poly_get_line("");`
+  for gcc to refuse. `reject_get_as_non_string` covers `var`, `let`, and plain
+  assignment, and points the user at a string plus a `#c` parser (`strtol`) —
+  the same restriction the backend already applied to file sources and flags.
+  Covered by `rejects_get_into_a_non_string_destination`.
+- **DEF-2 fixed (`c`, medium)**: the emitter tracks the C return type of the body
+  it is rendering, so a bare `return` lowers to `return 0;` everywhere except a
+  `void` function. `main` can now exit early, which is what the sieve needs on
+  invalid input. Covered by `bare_return_emits_the_zero_value`.
+- **DEF-3 fixed (`asm`, medium)**: pass 0 folds module-level `const` integer and
+  boolean literals (optionally negated) into a `module_const_ints` table that
+  identifier lookup consults, so a const declared before `main` resolves inside
+  every function instead of failing with `Undefined variable`. Covered by
+  `module_level_const_resolves_inside_functions`.
+- **CLI guard for the check path**: `compiler/crates/poly-cli/tests/asm_check_tests.rs`
+  asserts that `--target asm --check` reports an assembly-only limitation (a
+  file redirect) instead of claiming the program compiles, and that it accepts
+  a module-level `const`. `--check` runs the selected backend rather than
+  short-circuiting it — the trap that hid DEF-3 is that plain `--check` defaults
+  to Rust — so the new test fails if a future refactor decouples the two.
+- **Variants moved into the repo**: `tests/sieve/` now holds `Sieve.poly`, the five
+  per-target variants, `run-sieve-tests.sh`, and `run-sieve-asm.sh`, and a new
+  Linux-only CI step runs the runner against the release binary. The two
+  variants that used a workaround now exercise the fixes — `Sieve-c.poly` uses a
+  bare `return`, `Sieve-asm.poly` uses module-level `const PRIME_COUNT := 10` —
+  so the end-to-end suite regresses if either fix is undone.
+- **Runner bug found while wiring the step up**: the asm check passed
+  `POLY=$poly` as a prefix on `check_primes` while invoking the sibling script in
+  a `$(...)` argument. Bash expands the substitution before applying that
+  assignment, so `run-sieve-asm.sh` inherited the caller's relative
+  `POLY=./compiler/target/debug/poly` and failed once the runner had changed
+  directory. `POLY` is now exported before the call, and the runner resolves it
+  to an absolute path first and skips `rust`/`js`/`goose` when `cargo`, `node`,
+  or the goose toolchain is missing.
+- **Verified**: `cargo test -p poly-c-codegen -p poly-asm-codegen` (23 + 33),
+  the transpiler suite including `doc_claim_guards`, the two new
+  `poly-cli` tests, `cargo fmt --check`, clippy with `-D warnings`, and 10/10
+  checks from `tests/sieve/run-sieve-tests.sh` against a freshly built release
+  binary. The CI workflow itself was not
+  executed here; the step is Linux-only and runs the same command locally.
+
+## Six-target sieve, three filed defects, and a variant test runner (2026-12-04)
+
+- **One program, six backends**: a first-N-primes sieve (`Sieve.poly`) was
+  compiled for `rust`, `c`, `js`, `goose`, `asm`, and `subleq`. Only Rust
+  accepted it unchanged. Each other target was characterized by its first
+  rejection and then given a working variant in `~/Coding/Poly/Primes/`: a `#c`
+  buffer plus `strtol` reader for C, a 129-element flag literal for JS, a
+  `#goose` line reader, and scalar trial division for asm and subleq (no arrays
+  on any of the three). Findings, exact error strings, and verified output are
+  in `POLY_TARGET_EXPERIMENT_SIEVE.md`.
+- **Three defects filed** in `POLY_BACKEND_DEFECTS.md`, each with a minimal
+  repro, the emitting code, and the workaround in use: plain `get` into an
+  integer emits `char *` assigned to `int32_t` in the C backend (DEF-1, high);
+  a bare `return` in `main` emits `return;` inside `int main(void)` (DEF-2,
+  medium); module-level `const` is unresolved by the assembly backend (DEF-3,
+  medium). DEF-3 also exposes a tooling gap: `--check` accepts the program and
+  only `--emit-asm` fails.
+- **`run-sieve-tests.sh`** builds every variant in a temporary directory and
+  asserts the primes it prints — 10 checks covering `n = 10` for all five
+  runnable targets, the invalid-input message on `rust`/`c`/`goose`/`subleq`,
+  and the 25-prime JS case. All 10 pass.
 
 ## Preview 18 preparation, CI guard hardening, and documentation consolidation (2026-11-24)
 

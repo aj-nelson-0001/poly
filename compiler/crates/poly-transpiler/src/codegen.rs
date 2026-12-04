@@ -16,24 +16,24 @@ use crate::source_map::SourceMap;
 /// so the advertised set follows the compiled feature set rather than being
 /// fixed -- a build without them must not advertise targets it cannot reach.
 const SUPPORTED_TARGETS: &str = match (cfg!(feature = "asm"), cfg!(feature = "goose")) {
-    (true, true) => "rust, c, asm, js, goose",
-    (true, false) => "rust, c, asm, js",
-    (false, true) => "rust, c, js, goose",
-    (false, false) => "rust, c, js",
+    (true, true) => "rust, c, asm, js, goose, subleq",
+    (true, false) => "rust, c, asm, js, subleq",
+    (false, true) => "rust, c, js, goose, subleq",
+    (false, false) => "rust, c, js, subleq",
 };
 
 const CPP_RESERVED: &str = match (cfg!(feature = "asm"), cfg!(feature = "goose")) {
     (true, true) => {
-        "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js, goose"
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js, goose, subleq"
     }
     (true, false) => {
-        "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js"
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js, subleq"
     }
     (false, true) => {
-        "#cpp blocks are reserved for a future backend; supported targets are rust, c, js, goose"
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, js, goose, subleq"
     }
     (false, false) => {
-        "#cpp blocks are reserved for a future backend; supported targets are rust, c, js"
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, js, subleq"
     }
 };
 
@@ -143,6 +143,19 @@ impl Transpiler {
         poly_js_codegen::transpile(&program)
     }
 
+    /// Transpile a parsed program to SUBLEQ assembly after checking Poly semantics.
+    pub fn transpile_subleq_checked(&self, source: &str) -> Result<String, String> {
+        let program = Self::parse_target(source, "subleq")?;
+        check_program(&program).map_err(|errors| {
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        poly_subleq_codegen::transpile(&program)
+    }
+
     /// Transpile a parsed program to Goose after checking Poly semantics.
     #[cfg(feature = "goose")]
     pub fn transpile_goose_checked(&self, source: &str) -> Result<String, String> {
@@ -157,7 +170,7 @@ impl Transpiler {
         poly_goose_codegen::transpile(&program)
     }
 
-    /// Transpile Poly source to the selected target (`rust`, `c`, `asm`, `js`, or `goose`).
+    /// Transpile Poly source to the selected target (`rust`, `c`, `asm`, `js`, `goose`, or `subleq`).
     ///
     /// `asm` and `goose` are cargo features: builds that turn them off (the
     /// playground wasm) report them as unavailable rather than silently
@@ -171,6 +184,7 @@ impl Transpiler {
             "c" => self.transpile_c_checked(source),
             "asm" | "s" | "S" => self.transpile_asm_checked(source),
             "js" | "mjs" => self.transpile_js_checked(source),
+            "subleq" => self.transpile_subleq_checked(source),
             #[cfg(feature = "goose")]
             "goose" => self.transpile_goose_checked(source),
             other => Err(format!(

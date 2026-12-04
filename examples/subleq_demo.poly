@@ -1,0 +1,85 @@
+# Poly SUBLEQ Target Demo
+# SUBLEQ is a one-instruction machine: `subleq a, b, c` subtracts the value at
+# a from the value at b and branches to c when the result is zero or negative.
+# The backend lowers a small, loop-friendly subset of Poly to that instruction.
+#
+# Run it:     poly --target subleq examples/subleq_demo.poly
+# Emit only:  poly --emit-subleq examples/subleq_demo.poly
+# Type check: poly --target subleq --check examples/subleq_demo.poly
+#
+# Supported: i32/bool scalars and constants, + - * / mod, comparisons,
+# and/or/not, if/else, while, numeric range loops with a literal step,
+# loop/break/continue, non-recursive functions (inlined), and put/get of ints.
+#
+# Not supported (rejected with a clear error): arrays, vectors, structs,
+# enums, match, closures, recursion, bitwise and shift operators, floats,
+# and string variables.
+
+fn square(n: i32): i32
+    return n * n
+end fn
+
+fn sum_of_squares(limit: i32): i32
+    var total i32 := 0
+    loop i 1..limit step 1
+        total := total + square(i)
+    end loop
+    return total
+end fn
+
+fn main()
+    put "SUBLEQ target demo"
+    put ""
+
+    put "-- Arithmetic --"
+    put 7 + 5
+    put 7 - 5
+    put 7 * 5
+    put 7 / 5
+    put 7 mod 5
+    put ""
+
+    put "-- Conditionals and booleans --"
+    var score i32 := 85
+    if score >= 90,
+        put "A"
+    else if score >= 80,
+        put "B"
+    else,
+        put "C"
+    end if
+    if score > 50 and score < 100,
+        put "in range"
+    end if
+    put ""
+
+    put "-- While loop counts down --"
+    var countdown i32 := 3
+    while countdown > 0
+        put countdown
+        countdown := countdown - 1
+    end while
+    put ""
+
+    put "-- Range loop with break and continue --"
+    loop i 1..10
+        if i = 3,
+            continue
+        end if
+        if i > 6,
+            break
+        end if
+        put i
+    end loop
+    put ""
+
+    put "-- Downward step --"
+    loop i 5..1 step -1
+        put i
+    end loop
+    put ""
+
+    put "-- Inlined functions --"
+    put sum_of_squares(4)
+    put ""
+end fn

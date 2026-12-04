@@ -25,6 +25,7 @@ poly-asm-codegen = { workspace = true, optional = true }
 thiserror.workspace = true
 poly-js-codegen.workspace = true
 poly-goose-codegen = { workspace = true, optional = true }
+poly-subleq-codegen.workspace = true
 
 [lints]
 workspace = true

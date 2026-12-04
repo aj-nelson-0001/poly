@@ -2,6 +2,22 @@
 
 All notable changes to the Poly language compiler will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **A sixth target: SUBLEQ.** `--target subleq` lowers a scalar, loop-friendly
+  Poly subset (integers, booleans, arithmetic, comparisons, `if`/`while`,
+  numeric and infinite loops, and non-recursive functions inlined per call
+  site) to SUBLEQ assembly, assembles it to a 64-bit cell image, and runs it in
+  a VM embedded in the compiler, so no external toolchain is required. The new
+  `poly-subleq-codegen` crate is a mandatory dependency of `poly-transpiler`
+  because it is pure Rust and works in wasm. `--emit-subleq` prints the
+  assembly, `--check` validates it without running, and `--project` writes a
+  runnable layout. `#subleq` blocks are appended verbatim after the generated
+  halt; the supported surface, type mapping, and rejections are documented in
+  `POLY_SUBLEQ_BLOCKS.md`.
+
 ## [2.0.0-preview.23] - 2026-11-25
 
 ### Added

@@ -348,6 +348,7 @@ dependencies = [
  "poly-intermediate-representation",
  "poly-lexer",
  "poly-parser",
+ "poly-subleq-codegen",
  "poly-transpiler",
 ]
 
@@ -401,6 +402,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "poly-subleq-codegen"
+version = "2.0.0-preview.23"
+dependencies = [
+ "poly-lexer",
+ "poly-parser",
+]
+
+[[package]]
 name = "poly-transpiler"
 version = "2.0.0-preview.23"
 dependencies = [
@@ -411,6 +420,7 @@ dependencies = [
  "poly-js-codegen",
  "poly-lexer",
  "poly-parser",
+ "poly-subleq-codegen",
  "poly-types",
  "thiserror",
 ]

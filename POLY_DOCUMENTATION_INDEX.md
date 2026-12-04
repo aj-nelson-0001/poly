@@ -15,12 +15,15 @@ targets, tooling, and migration.
 | [POLY_C_BLOCKS.md](POLY_C_BLOCKS.md) | C11 backend scope and `#c` block behavior |
 | [POLY_JS_BLOCKS.md](POLY_JS_BLOCKS.md) | JavaScript backend scope and `#js` block behavior |
 | [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) | Goose backend scope and `#goose` block behavior |
+| [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) | SUBLEQ backend scope and `#subleq` block behavior |
+| [POLY_TARGET_EXPERIMENT_SIEVE.md](POLY_TARGET_EXPERIMENT_SIEVE.md) | One sieve program compiled for all six backends, with per-target findings |
+| [POLY_BACKEND_DEFECTS.md](POLY_BACKEND_DEFECTS.md) | Backend defects with repros, emitting code, fixes, and regression tests |
 | [POLY_API_REFERENCE.md](POLY_API_REFERENCE.md) | Current I/O, builtin, and runtime API reference |
 | [POLY_TUTORIAL.md](POLY_TUTORIAL.md) | Beginner tutorial covering I/O, error handling, and loop ranges |
 | [POLY_QUICK_REFERENCE.md](POLY_QUICK_REFERENCE.md) | Current syntax, I/O, strings, foreign blocks, and CLI quick reference |
 | [POLY_TROUBLESHOOTING_GUIDE.md](POLY_TROUBLESHOOTING_GUIDE.md) | Current error, input/output, and target troubleshooting |
 | [POLY_DOCUMENTATION_STYLE_GUIDE.md](POLY_DOCUMENTATION_STYLE_GUIDE.md) | Example, fence, terminology, and line-length rules |
-| [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md) | Frozen Rust/C/asm/JS/Goose feature contract and per-target summary |
+| [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md) | Frozen Rust/C/asm/JS/Goose/SUBLEQ feature contract and per-target summary |
 | [POLY_RELEASE_GUIDE.md](POLY_RELEASE_GUIDE.md) | Preview release readiness, version-bearing file map, and release procedure |
 | [POLY_V2_PREVIEW_RELEASE_NOTES.md](POLY_V2_PREVIEW_RELEASE_NOTES.md) | Preview highlights, compatibility notes, and verification evidence |
 | [POLY_ROADMAP_v2.md](POLY_ROADMAP_v2.md) | Planned v2 work and design decisions |
@@ -40,7 +43,9 @@ Complete runnable Poly programs live in [`examples/`](examples/); executable beh
 - `--target js` emits an ES2020 JavaScript module through `poly-js-codegen`.
 - `--target goose` emits and checks a Goose orchestration subset through `poly-goose-codegen` (the `goose` toolchain must be
 on `PATH` for `--check`; emission works without it).
-- `#rust`, `#c`, `#asm`, `#js`, and `#goose` blocks are top-level, opaque to Poly, and selected by target.
+- `--target subleq` emits SUBLEQ assembly for a scalar subset through `poly-subleq-codegen`, then assembles and runs it in an
+embedded VM; no external toolchain is required.
+- `#rust`, `#c`, `#asm`, `#js`, `#goose`, and `#subleq` blocks are top-level, opaque to Poly, and selected by target.
 - `extern rust fn ...`, `extern c fn ...`, `extern asm fn ...`, `extern js fn ...`, and `extern goose fn ...` provide opt-in
 Poly-side checks for opaque foreign calls.
 - `#cpp` syntax is reserved and rejected explicitly because no C++ backend exists.

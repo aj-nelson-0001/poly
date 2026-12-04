@@ -13,6 +13,7 @@ members = [
     "crates/poly-asm-codegen",
     "crates/poly-js-codegen",
     "crates/poly-goose-codegen",
+    "crates/poly-subleq-codegen",
 ]
 
 [workspace.package]
@@ -35,6 +36,7 @@ poly-c-codegen = { path = "crates/poly-c-codegen" }
 poly-asm-codegen = { path = "crates/poly-asm-codegen" }
 poly-js-codegen = { path = "crates/poly-js-codegen" }
 poly-goose-codegen = { path = "crates/poly-goose-codegen" }
+poly-subleq-codegen = { path = "crates/poly-subleq-codegen" }
 thiserror = "2"
 anyhow = "1"
 

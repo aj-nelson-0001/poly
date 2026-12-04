@@ -2,10 +2,11 @@
 
 **Status:** Frozen preview contract, current through `2.0.0-preview.17`
 
-This matrix is the implementation contract for the current Rust, C, assembly, JavaScript, and Goose targets. A construct
-marked `Parsed` may exist in the parser and AST without being runnable on every backend. The Goose target is a preview subset
-with its own backend document, [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md); its summary and rules are appended below rather
-than given a column in every row.
+This matrix is the implementation contract for the current Rust, C, assembly, JavaScript, Goose, and SUBLEQ targets. A
+construct marked `Parsed` may exist in the parser and AST without being runnable on every backend. The Goose and SUBLEQ
+targets are preview subsets with their own backend documents, [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) and
+[POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md); their summaries and rules are appended below rather than given a column in
+every row.
 
 ## Target Summary
 
@@ -104,6 +105,15 @@ row-by-row scope, the type mapping, the rejection list, and the toolchain fallba
 [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) against the implementation in `compiler/crates/poly-goose-codegen/src/lib.rs`.
 Like the columns above, every rejection names the limitation and the matching `#goose` escape hatch, so nothing lowers to a
 placeholder silently.
+
+## SUBLEQ Target Summary
+
+The SUBLEQ backend (`--target subleq`) is the sixth target: it lowers a scalar, loop-friendly Poly subset to SUBLEQ assembly,
+assembles it to 64-bit cell image, and runs it in a VM embedded in the compiler, so it needs no external toolchain.
+`#subleq ... #endsubleq` blocks are appended verbatim after the generated halt. There is no general-purpose type mapping:
+every integer annotation collapses to one 64-bit cell. The full supported surface, type mapping, rejection list, and
+diagnostic behavior are maintained in [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) against the implementation in
+`compiler/crates/poly-subleq-codegen/src/`.
 
 ## Foreign Interface Rules
 

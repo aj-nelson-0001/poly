@@ -1,0 +1,15 @@
+[package]
+name = "poly-subleq-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SUBLEQ (one-instruction machine) code generator for the Poly language"
+
+[dependencies]
+poly-parser.workspace = true
+
+[dev-dependencies]
+poly-lexer.workspace = true
+
+[lints]
+workspace = true

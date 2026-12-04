@@ -66,20 +66,14 @@ Three behaviours worth recording:
 
 - **Flagged input is rejected outright.**
   `C backend `get` supports no flags; use a #c helper for flagged input`.
-- **Plain `get` into an integer does not compile.** The docs list plain `get` as
-  supported, but the emitted helper returns `char *`:
-
-  ~~~c
-  int32_t n = __poly_get_line("");
-  ~~~
-
-  which gcc rejects with `-Wint-conversion` and `-Werror=format=`
-  (`format '%s' expects argument of type 'char *', but argument 2 has type
-  'int32_t'`). `var s string := get` does compile, so only the integer form is
-  broken. `Sieve-c.poly` parses with `strtol` in its `#c` block instead.
-- **`return` in `main` emits `return;` inside `int main(void)`**, so gcc stops
-  with `error: 'return' with no value, in function returning non-void
-  [-Wreturn-mismatch]`. The variant avoids a bare `return` and uses `if`/`else`.
+- **Plain `get` into an integer is rejected, not mis-emitted.** `var s string
+  := get` compiles, but assigning that line to an `i32` stops the transpile
+  with `C backend `get` reads one line of text, so `n` cannot hold it as
+  `int32_t`; declare it as a string and parse it in a #c helper (e.g. strtol)`.
+  `Sieve-c.poly` parses with `strtol` in its `#c` block instead.
+- **`return` in `main` used to emit `return;` inside `int main(void)`** and fail
+  gcc with `-Wreturn-mismatch`; that is fixed, and the variant still uses
+  `if`/`else` because it computes its answer rather than returning early.
 
 `put` and `.to_string()` both behave normally on this target.
 
@@ -132,23 +126,20 @@ line in a `#goose` block. Two details cost time:
 rebuilding the full Goose toolchain: `n = 1`, `10`, `25`, `1000`, `0`, and
 non-numeric input all behave correctly.
 
-## `asm` — scalars only, and module `const` is unresolved
+## `asm` — scalars and fixed arrays, but no input
 
 ~~~bash
 poly --target asm --check Sieve.poly
 # Transpile error: Assembly backend only supports assignment to variables
 ~~~
 
-The backend has no arrays and no input, so the variant trial-divides each
+The backend still has no input and no growable vectors (fixed-size arrays now
+work — see `POLY_V2_SUPPORT_MATRIX.md`), so the variant trial-divides each
 candidate instead of sieving and sets the count inside `main`. A module-level
-`const COUNT := 10` does **not** work here even though it is valid Poly:
+`const COUNT := 10` does resolve now; the count stays a local only because the
+variant computes it.
 
-~~~bash
-# Error: Undefined variable `COUNT`
-~~~
-
-`const` is not inlined by this backend, so the count is a local `var`. The
-emitted file defines its own `_start`, so plain `cc` fails on a duplicate entry
+The emitted file defines its own `_start`, so plain `cc` fails on a duplicate entry
 point; it must be linked freestanding:
 
 ~~~bash
@@ -161,18 +152,23 @@ cc -nostdlib -static sieve.S -o sieve
 
 `run-sieve-asm.sh` does exactly this in a temporary directory.
 
-## `subleq` — one cell per value, no arrays, no early return
+## `subleq` — scalars and fixed arrays, and it runs its own output
 
 ~~~bash
 poly --target subleq --check Sieve.poly
 # Transpile error: the SUBLEQ backend does not support 'get' flags
 ~~~
 
-The deeper limit is stated plainly when a vector is used:
+Vectors of `int` and `bool` do work now (`var a Vec<bool> := [true, false]`
+checks clean), but they are fixed caps in the data area rather than growable
+storage, and `.push` is rejected:
 
 ~~~bash
-# Transpile error: the SUBLEQ backend only supports scalar int and bool types
+# Transpile error: the SUBLEQ backend does not support method calls
 ~~~
+
+Strings are still out (`the SUBLEQ backend does not support string variables
+(type 'string')`), so input has to be numeric.
 
 Plain `get` *is* accepted here, so this is the only non-Rust target that reads
 its own input. Functions are inlined at each call site, which surfaces as
@@ -186,7 +182,9 @@ echo 10 | poly --target subleq Sieve-subleq.poly
 # 2 3 5 7 11 13 17 19 23 29
 ~~~
 
-`n = 0` prints `expected a positive number of primes`.
+`n = 0` prints `expected a positive number of primes`. This target does both
+things at once: it writes `Sieve-subleq.subleq` *and* runs the program in the
+built-in SUBLEQ interpreter, so the output above lands in your terminal.
 
 ## Pitfalls that apply to every target
 
@@ -194,9 +192,11 @@ echo 10 | poly --target subleq Sieve-subleq.poly
   is rejected — it used to report `rust code compiles` and hide asm-only
   errors — so always pass the target:
   `poly --target asm --check Sieve-asm.poly`.
-- **Only `rust` runs the program.** `--target c` builds a binary next to the
-  source, `--target js` writes `.js`, and `--target subleq` writes `.subleq`.
-  The assembly target emits text; nothing is executed for you.
+- **Only `rust` and `subleq` run the program.** `--target c` builds a binary
+  next to the source, `--target js` writes `.js`, and `--target asm` emits text;
+  `--target subleq` writes `.subleq` *and* executes it, which is why the tests
+  drive the assembly variant through `run-sieve-asm.sh` but run the SUBLEQ one
+  directly.
 - **Emit flags print to stdout**, so redirect them (`--emit-asm > file.S`) rather
   than expecting a file beside the source.
 

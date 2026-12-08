@@ -1,17 +1,35 @@
 # Sieve-c.poly — the sieve for Poly's C target.
 #
 # The C backend has no vectors, no `get --as i32`, and no integer parsing, so
-# the crossing-off buffer and the stdin read live in a `#c` block and Poly
-# keeps only the control flow. The buffer is passed around as a u64 handle
-# (a pointer in disguise) rather than as a Poly pointer type.
+# the crossing-off buffer, the base-prime table, the output buffer and the
+# stdin read live in a `#c` block and Poly keeps only the control flow.
+#
+# Only odd numbers are sieved: bit i of the flag array holds the odd number
+# 2 * i + 1, so the array is limit / 128 bytes and each step crosses off by
+# 2p. The flags are packed 64 to a uint64_t word. 2 is printed separately.
+#
+# The slots are crossed off in blocks: a block is small enough to stay in
+# cache while every prime marks it, so the scan never walks a multi-megabyte
+# table with a stride that misses cache on nearly every store.
+#
+# Setting NO_PRINT in the environment sieves without printing, which lets the
+# benchmark script time the sieve apart from the output path.
 #
 #   poly --target c Sieve-c.poly
 
 extern c fn read_prime_count(): i32
-extern c fn flags_new(limit: i32): u64
+extern c fn no_print(): i32
+extern c fn out_begin(count: i32): void
+extern c fn out_int(v: i32): void
+extern c fn out_flush(): void
+extern c fn flags_new(slots: i32): u64
 extern c fn flags_get(flags: u64, i: i32): bool
 extern c fn flags_set(flags: u64, i: i32, v: bool): i32
 extern c fn flags_free(flags: u64): i32
+extern c fn base_new(limit: i32): u64
+extern c fn base_len(base: u64): i32
+extern c fn base_get(base: u64, i: i32): i32
+extern c fn base_free(base: u64): i32
 
 #c
 #include <stdbool.h>
@@ -35,17 +53,94 @@ int32_t read_prime_count(void) {
     return (int32_t)value;
 }
 
-/* limit + 1 zero bytes, as an opaque handle. */
-uint64_t flags_new(int32_t limit) {
-    return (uint64_t)(uintptr_t)calloc((size_t)limit + 1, 1);
+int32_t no_print(void) {
+    return getenv("NO_PRINT") != NULL;
+}
+
+/* Output is collected in one buffer and written with a single `fwrite`,
+ * instead of one `printf` (and one write syscall) per prime. Digits are
+ * appended by hand, so no formatting call happens per prime. */
+static char *g_out;
+static size_t g_out_len;
+static size_t g_out_cap;
+
+/* Two decimal digits per entry, so formatting halves the divide count. */
+static const char DIGIT_PAIRS[200] =
+    "00010203040506070809" "10111213141516171819"
+    "20212223242526272829" "30313233343536373839"
+    "40414243444546474849" "50515253545556575859"
+    "60616263646566676869" "70717273747576777879"
+    "80818283848586878889" "90919293949596979899";
+
+void out_begin(int32_t count) {
+    size_t need = (size_t)count * 9 + 64;
+    if (need > g_out_cap) {
+        char *grown = realloc(g_out, need);
+        if (grown == NULL) {
+            free(g_out);
+            g_out = NULL;
+            g_out_cap = 0;
+            exit(1);
+        }
+        g_out = grown;
+        g_out_cap = need;
+    }
+    g_out_len = 0;
+}
+
+void out_int(int32_t v) {
+    char tmp[12];
+    int i = (int)sizeof tmp;
+    uint32_t u = v < 0 ? (uint32_t)(-(int64_t)v) : (uint32_t)v;
+    do {
+        uint32_t pair = (u % 100) * 2;
+        u /= 100;
+        i -= 2;
+        tmp[i] = DIGIT_PAIRS[pair];
+        tmp[i + 1] = DIGIT_PAIRS[pair + 1];
+    } while (u != 0);
+    /* The first pair of a one-digit value starts with '0'. */
+    if (tmp[i] == '0') {
+        i += 1;
+    }
+    if (v < 0) {
+        tmp[--i] = '-';
+    }
+    memcpy(g_out + g_out_len, tmp + i, (size_t)((int)sizeof tmp - i));
+    g_out_len += (size_t)((int)sizeof tmp - i);
+    g_out[g_out_len++] = '\n';
+}
+
+void out_flush(void) {
+    if (g_out_len != 0) {
+        fwrite(g_out, 1, g_out_len, stdout);
+    }
+    fflush(stdout);
+    g_out_len = 0;
+}
+
+/* One bit per odd number, packed 64 to a uint64_t word, as a handle. */
+uint64_t flags_new(int32_t slots) {
+    size_t words = (size_t)slots / 64 + 1;
+    uint64_t *flags = calloc(words, sizeof *flags);
+    if (flags == NULL) {
+        exit(1);
+    }
+    return (uint64_t)(uintptr_t)flags;
 }
 
 bool flags_get(uint64_t flags, int32_t i) {
-    return ((const unsigned char *)(uintptr_t)flags)[i] != 0;
+    const uint64_t *f = (const uint64_t *)(uintptr_t)flags;
+    return ((f[i >> 6] >> (i & 63)) & 1u) != 0;
 }
 
 int32_t flags_set(uint64_t flags, int32_t i, bool v) {
-    ((unsigned char *)(uintptr_t)flags)[i] = v ? 1 : 0;
+    uint64_t *f = (uint64_t *)(uintptr_t)flags;
+    if (v) {
+        f[i >> 6] |= (uint64_t)1u << (i & 63);
+    } else {
+        f[i >> 6] &= ~((uint64_t)1u << (i & 63));
+    }
     return 0;
 }
 
@@ -53,69 +148,140 @@ int32_t flags_free(uint64_t flags) {
     free((void *)(uintptr_t)flags);
     return 0;
 }
+
+/* The odd primes up to sqrt(limit), by trial division: element 0 is the
+ * count and elements 1..count are the primes, as a handle. */
+uint64_t base_new(int32_t limit) {
+    int32_t cap = 64;
+    int32_t n = 3;
+    while (n * n <= limit) {
+        cap++;
+        n += 2;
+    }
+    int32_t *base = malloc((size_t)cap * sizeof *base);
+    if (base == NULL) {
+        exit(1);
+    }
+    int32_t count = 0;
+    for (n = 3; n * n <= limit; n += 2) {
+        bool is_prime = true;
+        for (int32_t d = 3; d * d <= n; d += 2) {
+            if (n % d == 0) {
+                is_prime = false;
+                break;
+            }
+        }
+        if (is_prime) {
+            base[count + 1] = n;
+            count++;
+        }
+    }
+    base[0] = count;
+    return (uint64_t)(uintptr_t)base;
+}
+
+int32_t base_len(uint64_t base) {
+    const int32_t *b = (const int32_t *)(uintptr_t)base;
+    return b[0];
+}
+
+int32_t base_get(uint64_t base, int32_t i) {
+    const int32_t *b = (const int32_t *)(uintptr_t)base;
+    return b[i + 1];
+}
+
+int32_t base_free(uint64_t base) {
+    free((void *)(uintptr_t)base);
+    return 0;
+}
 #endc
 
-# Sieve up to `limit` and return the buffer of crossed-off flags.
-fn sieve(limit: i32): u64
-    var flags u64 := flags_new(limit)
-    flags_set(flags, 0, true)
-    flags_set(flags, 1, true)
-
-    var p i32 := 2
-    while p * p <= limit
-        if not flags_get(flags, p)
-            var multiple i32 := p * p
-            while multiple <= limit
-                flags_set(flags, multiple, true)
-                multiple := multiple + p
-            end while
-        end if
-        p := p + 1
+# An upper bound for the N-th prime: n * (0.7 * bit_length(n) + 3), rounded
+# down, which stays above p_n for every count this program handles, and 16
+# already clears the first six primes.
+fn upper_bound(count: i32): i32
+    var bits i32 := 1
+    var t i32 := count
+    while t > 1
+        t := t / 2
+        bits := bits + 1
     end while
-    return flags
+    var limit i32 := count * (bits * 7 / 10) + 3 * count
+    if limit < 16
+        limit := 16
+    end if
+    return limit
 end fn
 
-# How many primes are at or below `limit`.
-fn count_primes(limit: i32): i32
-    var flags u64 := sieve(limit)
-    var total i32 := 0
-    var k i32 := 2
-    while k <= limit
-        if not flags_get(flags, k)
-            total := total + 1
+# Sieve the odd numbers up to `limit` and return the flags, where bit i covers
+# the odd number 2 * i + 1.
+fn sieve(limit: i32): u64
+    var slots i32 := (limit + 1) / 2
+    var flags u64 := flags_new(slots)
+    var base u64 := base_new(limit)
+    var base_count i32 := base_len(base)
+
+    # Crossing off from p * p is enough: every smaller multiple of p has a
+    # prime factor below p and was already crossed off by that factor.
+    var chunk i32 := 65536
+    var lo i32 := 0
+    while lo < slots
+        var hi i32 := lo + chunk
+        if hi > slots
+            hi := slots
         end if
-        k := k + 1
+        var bi i32 := 0
+        while bi < base_count
+            var p i32 := base_get(base, bi)
+            # first multiple of p in this chunk, at or after p * p
+            var m i32 := p * p / 2
+            if m < lo
+                m := m + ((lo - m + p - 1) / p) * p
+            end if
+            while m < hi
+                flags_set(flags, m, true)
+                m := m + p
+            end while
+            bi := bi + 1
+        end while
+        lo := hi
     end while
-    flags_free(flags)
-    return total
+
+    base_free(base)
+    return flags
 end fn
 
 fn main()
     var count i32 := read_prime_count()
 
-    # A bare `return` lowers to `return 0;` inside the generated `int main(void)`.
-    # It used to emit `return;`, which gcc rejects as a return-type mismatch.
     if count <= 0
         put "expected a positive number of primes"
         return
-    else
-        # Double the bound until it covers the request; 16 clears the first six.
-        var limit i32 := 16
-        while count_primes(limit) < count
-            limit := limit * 2
-        end while
+    end if
 
+    var limit i32 := upper_bound(count)
+    var flags u64 := sieve(limit)
+
+    if no_print() = 0
         put "First primes:"
-        var flags u64 := sieve(limit)
+        # The header above is flushed immediately; the primes are buffered and
+        # flushed together after the scan.
+        out_begin(count)
         var printed i32 := 0
-        var k i32 := 2
+        if count > 0
+            out_int(2)
+            printed := 1
+        end if
+        var k i32 := 3
         while printed < count
-            if not flags_get(flags, k)
-                put k
+            if not flags_get(flags, k / 2)
+                out_int(k)
                 printed := printed + 1
             end if
-            k := k + 1
+            k := k + 2
         end while
-        flags_free(flags)
+        out_flush()
     end if
+
+    flags_free(flags)
 end fn

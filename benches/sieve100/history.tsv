@@ -1,0 +1,27 @@
+date	commit	count	mode	backend	mean_ms	sigma_ms	min_ms	runs	note
+2026-12-07T10:00:00Z	-	1000000	print	rust	423	NA	NA	8	12-07 pass 1 (mean only, before buffered output)
+2026-12-07T10:00:00Z	-	1000000	print	c	308	NA	NA	8	12-07 pass 1
+2026-12-07T10:00:00Z	-	1000000	print	goose	412	NA	NA	8	12-07 pass 1
+2026-12-07T10:00:00Z	-	1000000	quiet	rust	298	NA	NA	8	12-07 pass 1
+2026-12-07T10:00:00Z	-	1000000	quiet	c	159	NA	NA	8	12-07 pass 1
+2026-12-07T10:00:00Z	-	1000000	quiet	goose	274	NA	NA	8	12-07 pass 1
+2026-12-07T12:00:00Z	-	1000000	print	rust	104	NA	NA	8	12-07 pass 2 (buffered output)
+2026-12-07T12:00:00Z	-	1000000	print	c	85	NA	NA	8	12-07 pass 2
+2026-12-07T12:00:00Z	-	1000000	print	goose	106	NA	NA	8	12-07 pass 2
+2026-12-07T12:00:00Z	-	1000000	quiet	rust	40	NA	NA	8	12-07 pass 2
+2026-12-07T12:00:00Z	-	1000000	quiet	c	33	NA	NA	8	12-07 pass 2
+2026-12-07T12:00:00Z	-	1000000	quiet	goose	40	NA	NA	8	12-07 pass 2
+2026-12-08T00:20:00Z	7881d1c+dirty	1000000	print	rust	107.300	7.300	90.700	8	baseline before pair-table formatter
+2026-12-08T00:20:00Z	7881d1c+dirty	1000000	print	c	86.100	7.400	77.300	8	baseline before pair-table formatter
+2026-12-08T00:20:00Z	7881d1c+dirty	1000000	print	goose	108.500	6.800	97.800	8	baseline before pair-table formatter
+2026-12-08T00:20:00Z	7881d1c+dirty	1000000	quiet	rust	40.400	4.700	36.200	8	baseline
+2026-12-08T00:20:00Z	7881d1c+dirty	1000000	quiet	c	32.000	2.000	29.900	8	baseline
+2026-12-08T00:20:00Z	7881d1c+dirty	1000000	quiet	goose	42.800	3.800	38.400	8	baseline
+2026-12-08T01:06:30Z	7881d1c+dirty	1000000	print	rust	96.038	6.503	86.131	8	
+2026-12-08T01:06:30Z	7881d1c+dirty	1000000	print	c	82.263	6.434	74.047	8	
+2026-12-08T01:06:30Z	7881d1c+dirty	1000000	print	goose	99.514	6.681	89.766	8	
+2026-12-08T01:06:32Z	7881d1c+dirty	1000000	quiet	rust	39.525	2.611	36.481	8	
+2026-12-08T01:06:32Z	7881d1c+dirty	1000000	quiet	c	32.033	1.352	29.777	8	
+2026-12-08T01:06:32Z	7881d1c+dirty	1000000	quiet	goose	40.030	2.203	36.627	8	
+2026-12-08T01:06:43Z	7881d1c+dirty	1000000	print	asm	1309.966	33.048	1282.751	3	
+2026-12-08T01:06:49Z	7881d1c+dirty	1000	print	subleq	1408.289	25.017	1379.518	3	

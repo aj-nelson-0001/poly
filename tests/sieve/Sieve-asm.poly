@@ -1,35 +1,125 @@
 # Sieve-asm.poly — primes for Poly's x86-64 assembly target.
 #
-# The assembly backend supports only scalar assignment, so there are no arrays
-# and no sieve: each candidate is trial-divided instead. It has no input, so the
-# count is a module-level `const` — edit PRIME_COUNT and re-run. That const is
-# also the regression test for module-level const resolution: it used to fail
-# with `Undefined variable `PRIME_COUNT`` when referenced inside `main`.
+# This is the same sieve as Sieve.poly, not trial division: only odd numbers
+# are sieved (slot i covers 2 * i + 1), the flags are packed 64 to a u64 word,
+# and the slots are crossed off in cache-sized blocks. The assembly backend has
+# no input, so the count is a module-level `const` — edit PRIME_COUNT and
+# re-run. That const is also the regression test for module-level const
+# resolution: it used to fail with `Undefined variable `PRIME_COUNT`` when
+# referenced inside `main`.
+#
+# The backend's growable vectors use a static bump arena, so `push` to build
+# the flag words works. Output is plain `put`; this target has no buffered
+# output helpers.
 #
 #   ./run-sieve-asm.sh                        # emits, links and runs it
 
 const PRIME_COUNT := 10
 
-fn is_prime(n: i32): bool
-    var d i32 := 2
-    while d * d <= n
-        if n mod d = 0
-            return false
-        end if
-        d := d + 1
+# An upper bound for the N-th prime: n * (0.7 * bit_length(n) + 3), rounded
+# down, which stays above p_n for every count this program handles, and 16
+# already clears the first six primes.
+fn upper_bound(count: i32): i32
+    var bits i32 := 1
+    var t i32 := count
+    while t > 1
+        t := t / 2
+        bits := bits + 1
     end while
-    return true
+    var limit i32 := count * (bits * 7 / 10) + 3 * count
+    if limit < 16
+        limit := 16
+    end if
+    return limit
+end fn
+
+# Sieve the odd numbers up to `limit` and return the crossed-off bits.
+# Bit i covers the odd number 2 * i + 1.
+#
+# The base primes are found again in every block instead of being kept in a
+# second vector: the assembly backend currently binds an indexed store to the
+# vector of the most recent indexed load, so a store to `is_composite` while
+# `base[bi]` is also in play writes through `base`. Retesting the few odd
+# numbers below sqrt(limit) per block costs nothing and keeps this program to
+# one vector.
+fn sieve(limit: i32): Vec<u64>
+    var slots i32 := (limit + 1) / 2
+    var words i32 := slots / 64 + 1
+    var is_composite Vec<u64> := []
+    var w i32 := 0
+    while w < words
+        is_composite.push(0 as u64)
+        w := w + 1
+    end while
+
+    # Crossing off from p * p is enough: every smaller multiple of p has a
+    # prime factor below p and was already crossed off by that factor.
+    var chunk i32 := 65536
+    var lo i32 := 0
+    while lo < slots
+        var hi i32 := lo + chunk
+        if hi > slots
+            hi := slots
+        end if
+        var n i32 := 3
+        while n * n <= limit
+            var is_prime bool := true
+            var d i32 := 3
+            while d * d <= n
+                if n mod d = 0
+                    is_prime := false
+                    d := n
+                end if
+                d := d + 2
+            end while
+            if is_prime
+                # first multiple of n in this block, at or after n * n
+                var m i32 := n * n / 2
+                if m < lo
+                    m := m + ((lo - m + n - 1) / n) * n
+                end if
+                while m < hi
+                    var bit_at u64 := (1 as u64) shift left (m mod 64)
+                    is_composite[m / 64] := is_composite[m / 64] bitor bit_at
+                    m := m + n
+                end while
+            end if
+            n := n + 2
+        end while
+        lo := hi
+    end while
+    return is_composite
 end fn
 
 fn main()
     put "First primes:"
-    var found i32 := 0
-    var n i32 := 2
-    while found < PRIME_COUNT
-        if is_prime(n)
-            put n
-            found := found + 1
+    var limit i32 := upper_bound(PRIME_COUNT)
+    var is_composite Vec<u64> := sieve(limit)
+
+    var printed i32 := 0
+    if PRIME_COUNT > 0
+        put 2
+        printed := 1
+    end if
+    # Walk the flag words one bit at a time, remembering the current word and
+    # bit; every step is a shift by one, so no division and no variable shift
+    # lands in this loop.
+    var slot i32 := 1
+    var wi i32 := 0
+    var bit i32 := 1
+    var word u64 := is_composite[wi] shift right (1 as u64)
+    while printed < PRIME_COUNT
+        if bit = 64
+            wi := wi + 1
+            bit := 0
+            word := is_composite[wi]
         end if
-        n := n + 1
+        if word bitand (1 as u64) = (0 as u64)
+            put 2 * slot + 1
+            printed := printed + 1
+        end if
+        word := word shift right (1 as u64)
+        bit := bit + 1
+        slot := slot + 1
     end while
 end fn

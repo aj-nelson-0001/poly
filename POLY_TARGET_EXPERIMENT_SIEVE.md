@@ -34,8 +34,8 @@ poly --target <target> --check Sieve.poly
 | `c` | `this expression is not supported by the C backend` (the `Vec`) | yes, with a `#c` buffer |
 | `js` | `JS backend does not support method calls (`.push`)` | yes, with a fixed-size literal |
 | `goose` | `Goose backend does not support `get` input` | yes, with a `#goose` reader |
-| `asm` | `Assembly backend only supports assignment to variables` | yes, scalar trial division |
-| `subleq` | `the SUBLEQ backend does not support 'get' flags` | yes, scalar trial division |
+| `asm` | `Assembly backend only supports assignment to variables` | yes, the same sieve with packed odd-only flags |
+| `subleq` | `the SUBLEQ backend does not support 'get' flags` | yes, the same sieve with one flag per odd number |
 
 ## `rust` — the reference
 
@@ -133,11 +133,15 @@ poly --target asm --check Sieve.poly
 # Transpile error: Assembly backend only supports assignment to variables
 ~~~
 
-The backend still has no input and no growable vectors (fixed-size arrays now
-work — see `POLY_V2_SUPPORT_MATRIX.md`), so the variant trial-divides each
-candidate instead of sieving and sets the count inside `main`. A module-level
-`const COUNT := 10` does resolve now; the count stays a local only because the
-variant computes it.
+The backend still has no input (fixed-size arrays and growable vectors over a
+static bump arena do work now — see `POLY_V2_SUPPORT_MATRIX.md`), so the count is
+a module-level `const PRIME_COUNT := 10` that you edit and re-run. Beyond that the
+variant is not a simplification: it is the same sieve as every other target,
+odd numbers only (slot `i` covers `2 * i + 1`), flags packed 64 to a `u64` word,
+crossed off in cache-sized blocks. `PRIME_COUNT` doubles as the regression test
+for module-level `const` resolution, which used to fail with ``Undefined variable
+`PRIME_COUNT` `` inside `main`. Output is plain `put`; this target has no
+buffered output helper.
 
 The emitted file defines its own `_start`, so plain `cc` fails on a duplicate entry
 point; it must be linked freestanding:
@@ -161,7 +165,11 @@ poly --target subleq --check Sieve.poly
 
 Vectors of `int` and `bool` do work now (`var a Vec<bool> := [true, false]`
 checks clean), but they are fixed caps in the data area rather than growable
-storage, and `.push` is rejected:
+storage, and `.push` is rejected. So the variant sieves the same way as the
+others — odd numbers only, crossed off one block of `CHUNK = 1024` slots at a
+time — with one flag per odd number instead of a packed bit, because SUBLEQ has
+no bitwise operators. The few base primes below `sqrt(limit)` are retested by
+trial division inside each block; that is cheaper than a second array here.
 
 ~~~bash
 # Transpile error: the SUBLEQ backend does not support method calls
@@ -202,19 +210,69 @@ built-in SUBLEQ interpreter, so the output above lands in your terminal.
 
 ## Where the variants live
 
-`tests/sieve/` in the repository holds these files, so CI can run them; the same
-copies are kept in `~/Coding/Poly/Primes/`:
+`tests/sieve/` in the repository holds these files, so CI can run them. The
+copies under `~/Coding/Poly/Primes/` are scratch space from the original
+experiment and can lag behind; treat the repository as the source of truth.
 
 - `Sieve.poly` — the Rust-target deliverable, unchanged.
 - `Sieve-c.poly` — `#c` buffer and `strtol` reader.
 - `Sieve-js.poly` — 129-element flag literal, count baked in at 25.
 - `Sieve-goose.poly` — `#goose` line reader.
-- `Sieve-asm.poly` and `run-sieve-asm.sh` — scalar trial division, freestanding
-  link, one command to build and run.
-- `Sieve-subleq.poly` — scalar trial division with plain `get`.
+- `Sieve-asm.poly` and `run-sieve-asm.sh` — packed odd-only sieve over a static
+  arena, count from `const PRIME_COUNT`, freestanding link, one command to build
+  and run.
+- `Sieve-subleq.poly` — the same odd-only sieve with one flag per odd number in
+  1024-slot blocks, count read with a plain `get`.
 - `run-sieve-tests.sh` — builds every variant in a temporary directory and
   asserts the primes it prints, so a backend regression shows up as a failure
   rather than as silently different output.
+
+## Benchmarking the six variants
+
+`benches/sieve100/run-benchmark.sh` generates each program from `tests/sieve/`,
+builds it natively at a comparable optimization level, verifies the output, and
+times it with `hyperfine`:
+
+| Target | Emit | Build |
+| --- | --- | --- |
+| `rust` | `--target rust --emit-rust` | `rustc --edition 2021 -O` |
+| `c` | `--target c --emit-c` | `cc -O2` |
+| `goose` | `--target goose --emit-goose` | `goose build` (default `-O2`) |
+| `asm` | `--target asm --emit-asm` | `cc -nostdlib -static` |
+| `subleq` | `--target subleq --emit-subleq` | interpreted by the sibling `subleq` VM |
+
+~~~bash
+cd benches/sieve100
+./run-benchmark.sh                   # 100 primes, print mode
+./run-benchmark.sh 1000000 8 both    # 1M primes, 8 timed runs, print + quiet
+~~~
+
+The three positional arguments are `count` (default 100), `runs` (default 100)
+and `mode`: `print` times the whole program, `quiet` times the sieve alone with
+`NO_PRINT=1`, and `both` prints both tables. Environment overrides: `POLY`,
+`GOOSE`, `CC`, `SUBLEQ_BIN`, `WARMUP` (default 5), `ASM_RUNS` (3), `SUBLEQ_RUNS`
+(3) and `HISTORY` (default `./history.tsv`).
+
+Two properties are worth knowing before trusting a number:
+
+- **Output is verified before anything is timed**, in print mode, whichever mode
+  you asked for: the three native binaries must agree byte for byte and the last
+  prime must match, and in quiet mode the programs must print nothing. A quiet
+  row can never come from a program that silently stopped printing.
+- **`asm` and `subleq` are not comparable to the rest.** The asm variant has no
+  input, so its count is the `const PRIME_COUNT` in the source; `run-benchmark.sh`
+  rewrites that line with `sed` before emitting. The SUBLEQ variant is pinned to
+  `n = 1000`, because the VM executes one instruction at a time and the flag array
+  is a fixed 8192 slots; its time is interpreter time, not machine time.
+
+Every timed row is appended to `history.tsv`, so a slow patch shows up as a diff
+after the console output is gone. The columns are
+`date commit count mode backend mean_ms sigma_ms min_ms runs note`, one row per
+backend per table, with `NA` where `hyperfine` did not report a value (the
+earlier rounds recorded means only) and a free-text `note` naming the pass.
+
+All of this is one host, four cores, no `perf`: treat differences under ~5% as
+noise, and only compare rows from the same session and load.
 
 ## What is left
 

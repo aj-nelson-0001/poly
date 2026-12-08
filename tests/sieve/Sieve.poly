@@ -3,47 +3,177 @@
 # Reads one integer (how many primes to find) from stdin, then prints that
 # many primes in ascending order.
 #
-# The sieve needs an upper bound before it can start, and the N-th prime has
-# no exact closed form, so the bound starts small and doubles until the sieve
-# yields at least N primes. Every re-sieve throws its results away, so the
-# final pass is the only one whose output is kept.
+# Only odd numbers are sieved: slot i of the flag vector holds the odd number
+# 2 * i + 1, so the vector is half the length and each step crosses off by 2p.
+# The flags are packed 64 to a u64 word, so the table is limit / 128 bytes.
+# 2 is printed separately.
+#
+# The slots are then crossed off in blocks: a block is small enough to stay in
+# cache while every prime marks it, so the scan never walks a multi-megabyte
+# table with a stride that misses cache on nearly every store.
+#
+# The N-th prime has no exact closed form, but p_n < n * (ln n + ln ln n) for
+# n >= 6 (Dusart). Here ln n is bounded above by 0.7 * bit_length(n) and
+# ln ln n by 3 (exact up to n < 5.3e8), which keeps the bound about 10% above
+# the true prime and well inside the i32 range for every accepted count.
+#
+# Setting NO_PRINT in the environment sieves without printing, which lets the
+# benchmark script time the sieve apart from the output path.
 
-# Sieve every integer up to `limit` and return the primes found, ascending.
-fn sieve(limit: i32): Vec<i32>
-    # is_composite[i] is true when i has been crossed off.
-    var is_composite Vec<bool> := []
-    var i i32 := 0
-    while i <= limit
-        is_composite.push(false)
-        i := i + 1
+extern rust fn out_begin(count: i32): void
+extern rust fn out_int(v: i32): void
+extern rust fn out_flush(): void
+extern rust fn no_print(): bool
+
+# Output is collected in one buffer and written with a single `write_all`,
+# instead of a `println!` (and a write syscall) for every prime. Digits are
+# appended by hand, so no temporary String is allocated per prime, and the
+# buffer is thread-local so no lock is taken per prime either.
+#rust
+use std::cell::RefCell;
+use std::io::Write;
+
+thread_local! {
+    static OUT: RefCell<Vec<u8>> = RefCell::new(Vec::new());
+}
+
+fn no_print() -> bool {
+    std::env::var_os("NO_PRINT").is_some()
+}
+
+fn out_begin(count: i32) {
+    OUT.with(|b| {
+        let mut buf = b.borrow_mut();
+        buf.clear();
+        buf.reserve((count as usize) * 10 + 64);
+    });
+}
+
+// Two decimal digits per byte pair, so formatting halves the divide count.
+const DIGIT_PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
+202122232425262728293031323334353637383940414243444546474849505152535455\
+5657585960616263646566676869707172737475767778798081828384858687888990\
+919293949596979899";
+
+fn out_int(v: i32) {
+    OUT.with(|b| {
+        let mut buf = b.borrow_mut();
+        // Worst case is "-2147483648\n": 11 digits plus sign and newline.
+        let mut tmp = [0u8; 12];
+        let mut i = tmp.len();
+        let mut u = v.unsigned_abs();
+        loop {
+            let pair = (u % 100) as usize * 2;
+            u /= 100;
+            i -= 2;
+            tmp[i] = DIGIT_PAIRS[pair];
+            tmp[i + 1] = DIGIT_PAIRS[pair + 1];
+            if u == 0 {
+                break;
+            }
+        }
+        // The first pair of a one-digit value starts with '0'.
+        if tmp[i] == b'0' {
+            i += 1;
+        }
+        if v < 0 {
+            i -= 1;
+            tmp[i] = b'-';
+        }
+        buf.extend_from_slice(&tmp[i..]);
+        buf.push(b'\n');
+    });
+}
+
+fn out_flush() {
+    OUT.with(|b| {
+        let buf = b.borrow();
+        let out = std::io::stdout();
+        let mut lock = out.lock();
+        lock.write_all(&buf[..]).unwrap();
+        lock.flush().unwrap();
+    });
+}
+#endrust
+
+# An upper bound for the N-th prime: n * (0.7 * bit_length(n) + 3), rounded
+# down, which stays above p_n for every count this program handles, and 16
+# already clears the first six primes.
+fn upper_bound(count: i32): i32
+    var bits i32 := 1
+    var t i32 := count
+    while t > 1
+        t := t / 2
+        bits := bits + 1
+    end while
+    var limit i32 := count * (bits * 7 / 10) + 3 * count
+    if limit < 16
+        limit := 16
+    end if
+    return limit
+end fn
+
+# Sieve the odd numbers up to `limit` and return the crossed-off bits.
+# Bit i covers the odd number 2 * i + 1.
+fn sieve(limit: i32): Vec<u64>
+    var slots i32 := (limit + 1) / 2
+    var words i32 := slots / 64 + 1
+    var is_composite Vec<u64> := []
+    var w i32 := 0
+    while w < words
+        is_composite.push(0 as u64)
+        w := w + 1
     end while
 
-    is_composite[0] := true
-    is_composite[1] := true
+    # The primes that do the crossing off: every odd number up to sqrt(limit)
+    # with no small divisor of its own.
+    var base Vec<i32> := []
+    var base_count i32 := 0
+    var n i32 := 3
+    while n * n <= limit
+        var is_prime bool := true
+        var d i32 := 3
+        while d * d <= n
+            if n mod d = 0
+                is_prime := false
+                d := n
+            end if
+            d := d + 2
+        end while
+        if is_prime
+            base.push(n)
+            base_count := base_count + 1
+        end if
+        n := n + 2
+    end while
 
     # Crossing off from p * p is enough: every smaller multiple of p has a
     # prime factor below p and was already crossed off by that factor.
-    var p i32 := 2
-    while p * p <= limit
-        if not is_composite[p]
-            var multiple i32 := p * p
-            while multiple <= limit
-                is_composite[multiple] := true
-                multiple := multiple + p
+    var chunk i32 := 65536
+    var lo i32 := 0
+    while lo < slots
+        var hi i32 := lo + chunk
+        if hi > slots
+            hi := slots
+        end if
+        var bi i32 := 0
+        while bi < base_count
+            var p i32 := base[bi]
+            # first multiple of p in this chunk, at or after p * p
+            var m i32 := p * p / 2
+            if m < lo
+                m := m + ((lo - m + p - 1) / p) * p
+            end if
+            while m < hi
+                var bit_at u64 := (1 as u64) shift left (m mod 64)
+                is_composite[m / 64] := is_composite[m / 64] bitor bit_at
+                m := m + p
             end while
-        end if
-        p := p + 1
+            bi := bi + 1
+        end while
+        lo := hi
     end while
-
-    var primes Vec<i32> := []
-    var k i32 := 2
-    while k <= limit
-        if not is_composite[k]
-            primes.push(k)
-        end if
-        k := k + 1
-    end while
-    return primes
+    return is_composite
 end fn
 
 fn main()
@@ -55,18 +185,40 @@ fn main()
         return
     end if
 
-    # Double the bound until it covers the request; 16 clears the first six.
-    var limit i32 := 16
-    var primes Vec<i32> := sieve(limit)
-    while primes.len() < count
-        limit := limit * 2
-        primes := sieve(limit)
-    end while
+    var limit i32 := upper_bound(count)
+    var is_composite Vec<u64> := sieve(limit)
 
-    put "First " + count.to_string() + " primes:"
-    var i i32 := 0
-    while i < count
-        put primes[i]
-        i := i + 1
-    end while
+    if not no_print()
+        put "First " + count.to_string() + " primes:"
+        # The header above is flushed immediately; the primes are buffered and
+        # flushed together after the scan.
+        out_begin(count)
+        var printed i32 := 0
+        if count > 0
+            out_int(2)
+            printed := 1
+        end if
+        # Walk the flag words one bit at a time, remembering the current word
+        # and bit; every step is a shift by one, so no division and no
+        # variable shift lands in this loop.
+        var slot i32 := 1
+        var wi i32 := 0
+        var bit i32 := 1
+        var word u64 := is_composite[wi] shift right (1 as u64)
+        while printed < count
+            if bit = 64
+                wi := wi + 1
+                bit := 0
+                word := is_composite[wi]
+            end if
+            if word bitand (1 as u64) = (0 as u64)
+                out_int(2 * slot + 1)
+                printed := printed + 1
+            end if
+            word := word shift right (1 as u64)
+            bit := bit + 1
+            slot := slot + 1
+        end while
+        out_flush()
+    end if
 end fn

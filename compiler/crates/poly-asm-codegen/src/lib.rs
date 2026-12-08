@@ -788,13 +788,15 @@ impl AsmGenerator {
             return;
         }
         self.output.push_str("\n# Growable vector runtime\n");
-        // Static bump arena: 64 KiB is ample for the subset's demo scale.
+        // Static bump arena. Growth doubles and never reuses the old block,
+        // so lifetime consumption is about twice the final vector size; 8 MiB
+        // keeps the 1M-prime sieve (a ~1 MiB flag vector) comfortably inside.
         // It must live in .bss (writable, no disk image) — emitting it in
         // .text made writes fault and absolute references unresolvable in
         // PIE links.
         self.output.push_str("\n.section .bss\n");
         self.output.push_str("_vec_arena:");
-        self.output.push_str("    .zero 65536\n_vec_arena_end:\n\n");
+        self.output.push_str("    .zero 8388608\n_vec_arena_end:\n\n");
         self.output.push_str(".section .text\n");
 
         // _vec_grow: rdi = descriptor. Returns new data pointer in rax and
@@ -844,8 +846,14 @@ impl AsmGenerator {
         self.output.push_str("    syscall\n");
         let _ = writeln!(self.output, "{grown}:");
         // Copy old elements (length in descriptor[1]) into the new block.
+        // %rax is the advanced cursor (the block's *end*), so the copy and
+        // the stored descriptor both take the block start from %r14. Using
+        // %rax here made every vector point past its own allocation; it only
+        // looked correct while a single vector happened to be the last thing
+        // in the arena, and faulted as soon as the allocation crossed a page.
         self.output.push_str("    movq 0(%rbx), %rsi\n"); // old data
-        self.output.push_str("    movq %rax, %rdi\n"); // new data
+        self.output.push_str("    movq %r14, %rax\n"); // new data = block start
+        self.output.push_str("    movq %rax, %rdi\n");
         self.output.push_str("    movq 8(%rbx), %rcx\n"); // length
         self.output.push_str("    rep movsq\n");
         // Update descriptor: new data pointer and capacity.
@@ -3369,6 +3377,15 @@ impl AsmGenerator {
                 .is_some_and(|ty| ty == "i64" || ty == "u64" || ty == "int64_t"),
             Expression::Parenthesized(inner) => self.is_i64_expr(inner, frame),
             Expression::UnaryOp { expr, .. } => self.is_i64_expr(expr, frame),
+            // A cast to a 64-bit integer type makes the value 64-bit even
+            // when the operand is a small literal: `1 as u64` must shift
+            // with salq/sarq, not the 32-bit sall/sarl. Without this arm
+            // the whole expression classified as narrow and `1 << 32`
+            // silently wrapped to the low 32 bits.
+            Expression::AsExpression { ty, .. } => matches!(
+                ty.as_ref(),
+                TypeAnnotation::Named(name) if name == "i64" || name == "u64" || name == "int64_t"
+            ),
             // Arithmetic with a 64-bit operand widens the result (matches
             // the C target's is_i64_valued classification).
             Expression::BinaryOp { op, left, right } => {

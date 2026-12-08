@@ -1,6 +1,6 @@
 # Poly Language Specification v2.0
 
-*A minimal, assembly-inspired meta-language that transpiles to Rust, C, assembly, JavaScript, or Goose.*
+*A minimal, assembly-inspired meta-language that transpiles to Rust, C, assembly, JavaScript, Goose, or SUBLEQ.*
 
 ---
 
@@ -9,15 +9,15 @@
 Poly is a **thin syntax layer over any systems language.** It handles the simple, boilerplate-heavy parts of programming with
 an
 assembly-inspired syntax. For everything else — generics, async, closures, traits, pattern matching — users provide definitions
-in foreign language blocks (`#rust`, `#c`, `#asm`, `#js`, `#goose`).
+in foreign language blocks (`#rust`, `#c`, `#asm`, `#js`, `#goose`, `#subleq`).
 
 **Core principles:**
 1. Poly provides the orchestration. Foreign blocks provide the definitions.
 2. One Poly source file produces one complete source file in the target language.
 3. No runtime. Poly adds zero overhead — it's just syntax sugar.
 4. Explicit is better than implicit.
-5. Language-agnostic: Poly currently targets Rust, C, assembly, JavaScript, and Goose; other backends (such as C++) are
-reserved for future design.
+5. Language-agnostic: Poly currently targets Rust, C, assembly, JavaScript, Goose, and SUBLEQ; other backends (such as C++)
+are reserved for future design.
 
 ---
 
@@ -62,10 +62,8 @@ goose fn` declarations. The Goose backend is a preview subset scoped by
 ### Foreign Blocks
 
 Delimited by `#<lang>` and `#end<lang>`. The content contains target-language definitions at file scope — for example
-function \
-s, \
-structs, enums, constants, type aliases, impl blocks, traits, use statements, and required helper definitions. Poly does not  \
-parse or rewrite the content; the selected native compiler validates it.
+functions, structs, enums, constants, type aliases, impl blocks, traits, use statements, and required helper definitions. Poly
+does not parse or rewrite the content; the selected native compiler validates it.
 
 ~~~poly fragment
 #rust
@@ -88,14 +86,17 @@ struct Config {
 - No executable statements — only declarations
 - Multiple blocks for the selected language are allowed; they are emitted in order.
 - `#rust` is selected by `--target rust`; `#c` is selected by `--target c`; `#asm` by `--target asm`; `#js` by
-  `--target js`; `#goose` by `--target goose`. Blocks for non-selected languages are removed before checking and generation.
+  `--target js`; `#goose` by `--target goose`; `#subleq` by `--target subleq`. Blocks for non-selected languages are removed
+  before checking and generation.
 - `#cpp` is reserved for a future backend; any source containing a `#cpp` block is rejected with an explicit
 unsupported-backend
 diagnostic.
 - `extern rust fn ...`, `extern c fn ...`, `extern asm fn ...`,
   `extern js fn ...`, and `extern goose fn ...` declarations are optional
   top-level interface contracts for foreign calls. They are checked by Poly
-  and are not emitted.
+  and are not emitted. There is no `extern subleq fn`: the SUBLEQ backend
+  rejects foreign declarations, and a `#subleq` block is appended verbatim
+  after the generated halt rather than called from Poly.
 - Both top-level rules are enforced in two layers at parse time: bodies
   parsed with a depth counter (functions, conditionals, loops, macros,
   modules) reject out-of-scope statements before they are built, and
@@ -179,6 +180,7 @@ poly --target c program.poly
 poly --target asm program.poly
 poly --target js program.poly
 poly --target goose program.poly
+poly --target subleq program.poly
 ~~~
 
 Rust is the default for builds and `--emit-*`, but `--check` must name its target:
@@ -187,7 +189,7 @@ cannot report on a backend the caller did not ask for.
 
 ### Explicit Foreign Signatures
 
-Opaque foreign calls remain valid for compatibility, but an explicit signature can make Poly check the interface before  \
+Opaque foreign calls remain valid for compatibility, but an explicit signature can make Poly check the interface before
 invoking the native compiler:
 
 ~~~poly fragment
@@ -373,8 +375,7 @@ var age i32 := get --as i32
 ~~~
 
 The parser retains `with validate`, `with complete`, and `with encoding` as compatibility forms, but they are not part of
-the  \
-maintained runnable v2 API.
+the maintained runnable v2 API.
 
 ---
 

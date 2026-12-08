@@ -400,12 +400,7 @@ file, which `scripts/release.py` re-checks against the module before it tags.
 The release workflow rebuilds the module from the tagged commit and fails on
 drift, so the published bytes are the ones built from the repository.
 
-Additional target checks passed for the Rust examples, the mixed-target fixture, the C fixture, native C execution, explicit
-C \
-  \
-foreign signatures, and unsupported C diagnostics. The asm and JS fixtures were checked, compiled/executed, and their
-outputs  \
-verified on Linux.
+Additional target checks passed for the Rust examples, the mixed-target fixture, the C fixture, native C execution, explicit C foreign signatures, and unsupported C diagnostics. The asm and JS fixtures were checked, compiled/executed, and their outputs verified on Linux.
 
 Hosted-runner results for the shipping commit and for a re-verified published
 tag are recorded above; they are the release evidence for this preview.
@@ -413,16 +408,10 @@ tag are recorded above; they are the release evidence for this preview.
 ## Known Preview Limitations
 
 - The C backend is not a general Poly-to-C translator. Use `#c` helpers or the Rust target for unsupported constructs.
-- Foreign function ABI, pointer, ownership, lifetime, and target-specific type correctness remain the responsibility of the  \
-native compiler.
+- Foreign function ABI, pointer, ownership, lifetime, and target-specific type correctness remain the responsibility of the native compiler.
 - `#cpp` has no implementation.
-- The playground WASM artifact is byte-identical between the repository-pinned local toolchain and hosted CI: the workflow  \
-rebuilds it, compares it with the committed file, and gates the size of the same bytes users download. A build outside the  \
-pinned toolchain is not covered by that comparison.
-- Hosted cross-platform CI evidence is required before tagging or publishing the preview. A final clean-checkout review
-should \
-  \
-also be completed before tagging.
+- The playground WASM artifact is byte-identical between the repository-pinned local toolchain and hosted CI: the workflow rebuilds it, compares it with the committed file, and gates the size of the same bytes users download. A build outside the pinned toolchain is not covered by that comparison.
+- Hosted cross-platform CI evidence is required before tagging or publishing the preview. A final clean-checkout review should also be completed before tagging.
 
 ## Release References
 

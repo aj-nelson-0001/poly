@@ -44,8 +44,7 @@ code --install-extension poly-language-0.1.0.vsix
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `poly.lsp.path` | `poly-lsp` | Path to the `poly-lsp` binary. Set an absolute path if it is not on `PATH` (e.g.  \
-`compiler/target/release/poly-lsp`). |
+| `poly.lsp.path` | `poly-lsp` | Path to the `poly-lsp` binary. Set an absolute path if it is not on `PATH` (e.g. `compiler/target/release/poly-lsp`). |
 | `poly.lsp.trace` | `off` | LSP trace level (`off`, `messages`, `verbose`). |
 
 If the server binary is not found, the extension shows a warning with a link to this setting.
@@ -56,8 +55,6 @@ Open any `.poly` file. Diagnostics appear as you type; hover symbols for details
 
 ## Troubleshooting
 
-- **"failed to start language server"** — set `poly.lsp.path` to the full path of the compiled binary and restart (`Poly:  \
-Restart Language Server`).
-- **No highlighting** — the grammar is loaded on `.poly` files; if you renamed the extension, select *Poly* from the
-language  \
+- **"failed to start language server"** — set `poly.lsp.path` to the full path of the compiled binary and restart (`Poly: Restart Language Server`).
+- **No highlighting** — the grammar is loaded on `.poly` files; if you renamed the extension, select *Poly* from the language
 picker in the bottom-right corner.

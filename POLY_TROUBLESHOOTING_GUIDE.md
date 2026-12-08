@@ -61,21 +61,24 @@ diagnostic first.
 
 ### Depth-limit errors
 
-Three parse caps keep deeply nested — usually generated — input from
+Four parse caps keep deeply nested — usually generated — input from
 exhausting the parser's stack:
 
 ~~~text
 Maximum nested statement depth (128) exceeded
 Maximum nested expression depth (32) exceeded
 Maximum nested if depth (32) exceeded
+operator chain has more than 512 operands; break it into smaller statements
 ~~~
 
-They all mean the same thing: flatten the structure. Split nested blocks
-into separate functions, remove grouping parens, simplify prefix chains or
-nested tuple types, and break a long `if`/`else if` chain into separate
-statements or a `match` — chained `else if` arms count toward the `if`
-limit, so re-chaining alone does not help. Hand-written code sits far
-below these caps; hitting one usually means the source was generated.
+The first three mean the same thing: flatten the structure. Split nested
+blocks into separate functions, remove grouping parens, simplify prefix
+chains or nested tuple types, and break a long `if`/`else if` chain into
+separate statements or a `match` — chained `else if` arms count toward the
+`if` limit, so re-chaining alone does not help. The operand cap is about a
+single flat expression instead, so split the chain across several
+statements (see below). Hand-written code sits far below these caps; hitting
+one usually means the source was generated.
 
 ## Output Problems
 
@@ -100,8 +103,8 @@ fn main()
 end fn
 ~~~
 
-The Rust backend implements redirects. The C, asm, JS, and Goose backends
-reject them because their contracts are stdout/stderr orchestration only; move
+The Rust backend implements redirects. The C, asm, JS, Goose, and SUBLEQ
+backends reject them because their contracts are stdout/stderr orchestration only; move
 file behavior into a `#c`, `#asm`, `#js`, or `#goose` helper.
 
 ## Input Problems
@@ -180,7 +183,8 @@ end fn
 ~~~
 
 Select the block matching your `--target`: `#c` for `--target c`, `#asm` for
-`--target asm`, `#js` for `--target js`, and `#goose` for `--target goose`. A
+`--target asm`, `#js` for `--target js`, `#goose` for `--target goose`, and
+`#subleq` for `--target subleq`. A
 foreign block for another language is rejected. In particular, `#cpp` is not
 silently ignored and C++ is not currently supported. See
 [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md) for the complete target
@@ -220,7 +224,7 @@ Rust's `Drop` then walk that tree recursively — so the parser refuses to build
 it rather than discovering the problem later. Grouping with parentheses does not
 raise the limit; the operand count is what is measured. See
 [POLY_SPEC_v2.md](POLY_SPEC_v2.md#depth-limits) for the other depth caps
-(statement 128, expression 32, `if` 32).
+(statement 128, expression 32, `if` 32, operand chain 512).
 
 ### `--emit-rust` output is one very long line
 

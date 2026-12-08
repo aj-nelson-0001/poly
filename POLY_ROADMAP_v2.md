@@ -74,8 +74,7 @@ fn main()
 end fn
 ~~~
 
-Transpiles to valid Rust: `#rust` block emits `rust_function` at module scope, Poly generates `fn main()` which calls it.  \
-Compiles and runs.
+Transpiles to valid Rust: `#rust` block emits `rust_function` at module scope, Poly generates `fn main()` which calls it. Compiles and runs.
 
 ---
 
@@ -83,8 +82,7 @@ Compiles and runs.
 
 ### What's Implemented
 
-- **Function name extraction**: `register_foreign_functions()` scans selected foreign blocks for common Rust/C function  \
-declarations
+- **Function name extraction**: `register_foreign_functions()` scans selected foreign blocks for common Rust/C function declarations
 - **`is_foreign` flag**: Added to `FunctionSignature` to mark foreign-defined functions
 - **Arity bypass**: `check_arguments()` and the generic arity check both skip validation for `is_foreign` functions
 - **Type bypass**: Foreign function calls return `Unknown` type (permissive)
@@ -95,11 +93,9 @@ declarations
 
 ## Phase 2: Language Boundary
 
-**Status:** The v2 preview intentionally keeps the broader Rust parser/checker surface while the Rust target remains the  \
+**Status:** The v2 preview intentionally keeps the broader Rust parser/checker surface while the Rust target remains the
 compatibility baseline. Future simplification must be driven by measured maintenance cost and a migration plan; it is not
-part \
-  \
-of the current release contract.
+part of the current release contract.
 
 ### Goal
 
@@ -177,8 +173,7 @@ Strip Poly down to only what an assembly-like syntax layer needs. Remove feature
 
 ## Phase 4: Documentation Consolidation
 
-**Status:** Maintained v2 references are now indexed in `POLY_DOCUMENTATION_INDEX.md`; older guides remain available as  \
-explicitly historical migration material.
+**Status:** Maintained v2 references are now indexed in `POLY_DOCUMENTATION_INDEX.md`; older guides remain available as explicitly historical migration material.
 
 ### From 38 files to 5
 
@@ -205,17 +200,11 @@ and the specification shipped as `POLY_SPEC_v2.md`.
 
 ### Q: How do Rust-defined items become visible to Poly?
 
-**A:** Functions and structs defined in `#rust` blocks are emitted at module scope (before `fn main()`). Poly code in `fn
-main \
-() \
-` can call them naturally.
+**A:** Functions and structs defined in `#rust` blocks are emitted at module scope (before `fn main()`). Poly code in `fn main()` can call them naturally.
 
 ### Q: What about `fn main()`?
 
-**A:** Poly requires an explicit `fn main() ... end fn` entry point; top-level executable statements are rejected at check
-tim \
-e  \
-(as of the entry-point enforcement). The `#rust` blocks provide declarations; the declared Poly `fn main()` orchestrates them.
+**A:** Poly requires an explicit `fn main() ... end fn` entry point; top-level executable statements are rejected at check time (as of the entry-point enforcement). The `#rust` blocks provide declarations; the declared Poly `fn main()` orchestrates them.
 
 ### Q: Can I have multiple `#rust` blocks?
 
@@ -223,9 +212,7 @@ e  \
 
 ### Q: What about future target languages (`#cpp`)?
 
-**A:** `#cpp` syntax is reserved and currently rejected with an explicit diagnostic. A C++ backend needs a deliberate
-decision \
-  \
+**A:** `#cpp` syntax is reserved and currently rejected with an explicit diagnostic. A C++ backend needs a deliberate decision
 about direct C++ emission, compiler selection, and runtime/type mappings before implementation.
 
 ---
@@ -240,9 +227,7 @@ about direct C++ emission, compiler selection, and runtime/type mappings before 
 | Phase 2.6: Asm backend | ✅ Linux x86-64 subset shipped | `2.0.0-preview.2` |
 | Phase 2.7: JS backend | ✅ ES2020 subset shipped (`2.0.0-preview.2`) | Strict-mode CI + playground selector |
 | Phase 2.8: Goose backend | ✅ Preview subset shipped | `#goose` blocks, `extern goose fn`, `--target goose`, `--emit-goose` |
-| Phase 3: Polish & Tooling |🟡 In progress | Cross-platform CI and interface diagnostics are now implemented; packaging and U \
-X  \
-remain |
+| Phase 3: Polish & Tooling |🟡 In progress | Cross-platform CI and interface diagnostics are now implemented; packaging and UX remain |
 | Phase 3.5: Preview Release Hardening | 📋 Current | Support matrix, release checklist, and clean-tree review |
 | Phase 4: Documentation | ✅ Maintained v2 set indexed | Ongoing historical cleanup |
 

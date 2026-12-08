@@ -56,8 +56,7 @@ var result := process_data(name)
 put result
 ~~~
 
-Foreign blocks provide target-language definitions at file scope. Poly does not parse their bodies; the selected native  \
-compiler validates them. Poly owns the generated entry point (`fn main()` for Rust or `int main(void)` for C).
+Foreign blocks provide target-language definitions at file scope. Poly does not parse their bodies; the selected native compiler validates them. Poly owns the generated entry point (`fn main()` for Rust or `int main(void)` for C).
 
 This model currently supports `#rust` for Rust, `#c` for C, `#asm` for
 Linux x86-64 assembly, `#js` for JavaScript, `#goose` for Goose, and `#subleq` for SUBLEQ assembly. Optional
@@ -67,9 +66,7 @@ interface checks for foreign calls. `#cpp` syntax is reserved and rejected
 until a C++ backend is designed. The SUBLEQ target accepts `#subleq` blocks
 as inert appended assembly and rejects `extern` declarations.
 
-See [POLY_SPEC_v2.md](POLY_SPEC_v2.md) for the full specification, [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md)
-for  \
-the frozen target contract, and [POLY_ROADMAP_v2.md](POLY_ROADMAP_v2.md) for the implementation plan.
+See [POLY_SPEC_v2.md](POLY_SPEC_v2.md) for the full specification, [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md) for the frozen target contract, and [POLY_ROADMAP_v2.md](POLY_ROADMAP_v2.md) for the implementation plan.
 
 > ⚠️ **`poly` compiles and runs code.** `poly file.poly`, `poly --project`,
 > and `poly --check` all hand the generated code to `rustc`, `cargo`, `cc`,
@@ -468,9 +465,7 @@ end fn
 ### Loop Ranges (SuperBASIC-inspired)
 
 Loop ranges include both endpoints, so `1..3` iterates `1, 2, 3`. The loop variable is named explicitly for named loops
-(`loop \
- < \
-var_name> <ranges>`); a var-less form (`loop <range>`) discards the counter and is useful for counting iterations.
+(`loop <var_name> <ranges>`); a var-less form (`loop <range>`) discards the counter and is useful for counting iterations.
 
 Collection iteration uses `loop <var_name> in <collection>`.
 
@@ -601,14 +596,11 @@ target. See `POLY_V2_SUPPORT_MATRIX.md` for the full per-target contract.
 - **Function types**: `fn apply(f: |x: i32| i32, v: i32): i32` — closures as
   typed parameters; `fn make_adder(n: i32): |x: i32| i32` returns a closure
   that captures locals (closures in return position automatically capture with `move` semantics)
-- **Visibility**: `pub` is accepted before any declaration but currently has no effect — all declarations are visible within  \
-the file
-- **Rust-oriented higher-order methods**: vector iterator chains are supported by the Rust backend; use `#c` helpers for  \
-C-specific collection algorithms
+- **Visibility**: `pub` is accepted before any declaration but currently has no effect — all declarations are visible within the file
+- **Rust-oriented higher-order methods**: vector iterator chains are supported by the Rust backend; use `#c` helpers for C-specific collection algorithms
 - **If/Else**: `if cond ... else ... end if`
 - **While**: `while cond ... end while`
-- **Loop**: `loop ... end loop` (infinite), `loop variable range ... end loop` (range), `loop variable in collection ... end  \
-loop`
+- **Loop**: `loop ... end loop` (infinite), `loop variable range ... end loop` (range), `loop variable in collection ... end loop`
 - **Match**: `match expr ... pattern, expr ... end match`
 - **Error handling**: `Result<T, E>` with `Ok(val)` / `Error(err)`, `try` for propagation
 - **Math functions**: `abs`, `sqrt`, `pow`, `min`, `max`
@@ -708,8 +700,7 @@ Poly/
 
 ## Transpilation
 
-Poly currently targets Rust by default and supports documented C11, assembly, JavaScript, and Goose orchestration subsets with  \
-`--target c`, `--target asm`, `--target js`, `--target goose`, and `--target subleq`. Every supported Poly construct has a
+Poly currently targets Rust by default and supports documented C11, assembly, JavaScript, Goose orchestration, and SUBLEQ subsets with `--target c`, `--target asm`, `--target js`, `--target goose`, and `--target subleq`. Every supported Poly construct has a
 direct equivalent in the
 selected target:
 
@@ -726,7 +717,7 @@ selected target:
 | `fn add(a: i32, b: i32): i32` | `fn add(a: i32, b: i32) -> i32` |
 | `struct Point` | `struct Point` |
 | `enum Shape` | `enum Shape` |
-| `match x { ... }` | `match x { ... }` |
+| `match x` … `end match` | `match x { ... }` |
 | `try expr` | `expr?` |
 
 ---
@@ -750,17 +741,19 @@ fn is_prime(n: i32): bool
     return true
 end fn
 
-put unicode "First 20 prime numbers:"
-var count i32 := 0
-loop num 2..200
-    if is_prime(num)
-        put num
-        count := count + 1
-        if count >= 20
-            break
+fn main()
+    put unicode "First 20 prime numbers:"
+    var count i32 := 0
+    loop num 2..200
+        if is_prime(num)
+            put num
+            count := count + 1
+            if count >= 20
+                break
+            end if
         end if
-    end if
-end loop
+    end loop
+end fn
 ~~~
 
 ### Interactive Menu
@@ -824,9 +817,7 @@ cargo test
 ./target/debug/poly ../examples/prime_numbers.poly
 ~~~
 
-The default command creates and builds an isolated Cargo project at `rust_output/<program>/`, containing `Cargo.toml`,  \
-`src/main.rs`, and its own `target/` directory. It does not run the program. Use `cargo run --manifest-path  \
-rust_output/prime_numbers/Cargo.toml` to run it.
+The default command creates and builds an isolated Cargo project at `rust_output/<program>/`, containing `Cargo.toml`, `src/main.rs`, and its own `target/` directory. It does not run the program. Use `cargo run --manifest-path rust_output/prime_numbers/Cargo.toml` to run it.
 
 To choose another Cargo project directory, use `--project`:
 
@@ -849,14 +840,12 @@ Use `poly --emit-rust file.poly` when you want the generated Rust on stdout. Fla
 | `poly --check --target <lang> <file>` | Validate code and verify the selected backend (the target must be named; a bare `--check` is rejected) |
 | `poly --strict <file>` | Also reject foreign calls without an explicit `extern <target> fn` declaration |
 | `poly --emit-rust <file>` | Print generated Rust to stdout |
-| `poly --intermediate-representation <file>` | Print the intermediate representation pipeline output (optimized Rust); `--ir`
-is an alias |
+| `poly --intermediate-representation <file>` | Print the intermediate representation pipeline output (optimized Rust); `--ir` is an alias |
 | `poly --source-map <file>` | Print the generated Poly→Rust source map |
 | `poly --format <file>` | Format output with rustfmt |
 | `poly --diff <file>` | Show diff between unformatted and formatted |
 | `poly --watch <file>` | Watch file and re-transpile on changes |
-| `poly --project <dir> <file>` | Generate a target project: a Rust Cargo project, or a C, asm, JS, Goose, or SUBLEQ project
-with the matching `--target` |
+| `poly --project <dir> <file>` | Generate a target project: a Rust Cargo project, or a C, asm, JS, Goose, or SUBLEQ project with the matching `--target` |
 | `poly --repl` | Start interactive REPL |
 | `poly --help` | Show help message |
 | `poly --version` | Show version information |
@@ -870,7 +859,7 @@ with the matching `--target` |
 | `poly --target js file.poly` | Emit JavaScript and run it with Node |
 | `poly --target goose --emit-goose file.poly` | Emit Goose source to stdout |
 | `poly --target goose file.poly` | Emit Goose source and run it with `goose run` |
-| `poly --target goose --check file.poly` | Validate the Goose backend (requires the `goose` toolchain on `PATH`)
+| `poly --target goose --check file.poly` | Validate the Goose backend (requires the `goose` toolchain on `PATH`) |
 | `poly --target subleq --emit-subleq file.poly` | Print generated SUBLEQ assembly to stdout |
 | `poly --target subleq file.poly` | Emit assembly, assemble it, and run it in the embedded VM |
 | `poly --target subleq --check file.poly` | Validate the SUBLEQ backend without running the program |
@@ -893,11 +882,11 @@ with the matching `--target` |
 
 - **Testing:** Every new language construct or backend change should include tests. Parser tests go in
 `poly-parser/src/parser.rs` (unit tests at bottom of file). Cross-target correctness is verified by differential tests in
-`tests/diff_*.poly` — if a change affects code generation, add or update a differential test that runs through all four targets
-(rust/c/asm/js; the Goose target is not in the differential suite because its toolchain is not assumed present).
+`tests/diff_*.poly` — if a change affects code generation, add or update a differential test that runs through the differential
+targets (rust/c/asm/js; Goose and SUBLEQ are exercised by their own target tests instead).
 - **Backends:** The Rust target (`--target rust`) is the reference implementation. When adding a feature, implement it for Rust
 first, then C/asm/JS. Each backend lives in its own crate (`poly-c-codegen`, `poly-asm-codegen`, `poly-js-codegen`,
-`poly-goose-codegen`).
+`poly-goose-codegen`, `poly-subleq-codegen`).
 - **Checker:** The semantic checker in `poly-transpiler/src/checker/` (module split across `mod.rs`, `type_checker.rs`, and
 `helpers.rs`) validates types, scoping, and foreign-call contracts. New builtins or method calls need checker support before
 codegen.
@@ -910,7 +899,7 @@ beyond the workspace crates.
 
 ## License
 
-This project is open source. See the repository for license details.
+This project is open source under the MIT License; see [LICENSE](LICENSE) for the full text.
 
 ---
 

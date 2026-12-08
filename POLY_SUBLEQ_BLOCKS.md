@@ -87,7 +87,7 @@ nested or repeatedly called functions produce larger images; keep helper functio
 | Poly | SUBLEQ |
 |---|---|
 | `bool` | one 64-bit cell holding 0 or 1 |
-| any integer annotation (`i32`, `u8`, `usize`, `int`, ...) | one 64-bit signed cell |
+| any integer annotation (`i32`, `u8`, `usize`, ...) | one 64-bit signed cell |
 | string literals | emitted as `.string` data for `put` |
 
 All integer widths collapse to the same 64-bit cell. The backend does not emulate overflow at the declared width, so a
@@ -97,21 +97,22 @@ program that depends on 8- or 32-bit wraparound behaves like the 64-bit arithmet
 
 These constructs are rejected with a diagnostic instead of being miscompiled:
 
-- arrays, vectors, tuples, structs, enums, traits, impl blocks, modules, and type aliases
+- vectors, tuples, structs, enums, traits, impl blocks, modules, and type aliases (whole-array assignment, comparison,
+  and `put` are also rejected; only element access is supported)
 - `match`, closures, `for` loops, and iterating over collections
 - string variables and string-typed parameters — print literals directly or keep text in a `#subleq` block
 - floating-point types and literals
 - bitwise `bitand`/`bitor`/`xor`, shifts, `^` power, `!` bitwise not, and pointer dereferences
 - type casts, `?` try expressions, `unsafe` blocks, and `if`/`loop` used in value position
-- method calls, field access, indexing, and tuple indexing
+- method calls, field access, and tuple indexing
 - output redirection (`put ... to ...`), `get` sources and flags, and `get ... with ...`
 - `extern` declarations, structs, enums, and other item forms
 - recursion, async functions, and generic functions
 - `return` outside a function, and `break`/`continue` outside a loop
 - `for` loops and loop ranges with more than one part
 
-Anything that needs an unsupported construct can move that logic into a `#subleq` block and call into the assembled
-image by hand, but Poly will not type-check or connect the two.
+Anything that needs an unsupported construct has to move out of the Poly program. A `#subleq` block is appended after the
+generated halt and is inert, so it is a place to keep hand-written code for reference, not a helper Poly can call.
 
 ## Diagnostics and Validation
 

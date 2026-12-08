@@ -184,6 +184,8 @@ poly --target c --emit-c program.poly
 poly --target asm --emit-asm program.poly
 poly --target js --emit-js program.poly
 poly --target goose --emit-goose program.poly
+poly --target subleq --check program.poly
+poly --target subleq --emit-subleq program.poly
 poly --tokens program.poly
 poly --ast program.poly
 poly --intermediate-representation program.poly
@@ -197,6 +199,11 @@ input flags, file redirects, vectors, complex collection operations, and
 unsupported expression forms with diagnostics. See
 [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md) for the frozen target
 contract.
+
+The SUBLEQ backend (`--target subleq`) lowers a scalar, loop-friendly subset to SUBLEQ assembly and runs it in a VM embedded
+in the compiler; `--emit-subleq` prints the assembly without running it. It needs no external toolchain, but it rejects
+foreign declarations and the broader Poly surface — see [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) for its supported
+constructs.
 
 ## Errors and Results
 

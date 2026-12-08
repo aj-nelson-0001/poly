@@ -190,6 +190,15 @@ jobs:
         shell: bash
         run: POLY=./compiler/target/release/poly tests/sieve/run-sieve-tests.sh
 
+      - name: Smoke-check the 1M sieve timings
+        # A coarse guard, not a benchmark: it fails only on a pathological
+        # slowdown (lost -O, accidental O(n^2), non-streaming output). The
+        # 400 ms ceiling leaves room for slower shared runners; the quiet
+        # numbers in benches/sieve100/history.tsv are ~80-100 ms.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: POLY=./compiler/target/release/poly benches/sieve100/ci-smoke.sh
+
   lint:
     name: Lint and documentation
     runs-on: ubuntu-latest

@@ -25,3 +25,11 @@ date	commit	count	mode	backend	mean_ms	sigma_ms	min_ms	runs	note
 2026-12-08T01:06:32Z	7881d1c+dirty	1000000	quiet	goose	40.030	2.203	36.627	8	
 2026-12-08T01:06:43Z	7881d1c+dirty	1000000	print	asm	1309.966	33.048	1282.751	3	
 2026-12-08T01:06:49Z	7881d1c+dirty	1000	print	subleq	1408.289	25.017	1379.518	3	
+2026-12-08T02:04:46Z	c09d4b9	1000000	print	rust	95.497	8.029	83.807	8	cold re-run (fresh build, WARMUP=1)
+2026-12-08T02:04:46Z	c09d4b9	1000000	print	c	83.636	8.541	72.068	8	cold re-run (fresh build, WARMUP=1)
+2026-12-08T02:04:46Z	c09d4b9	1000000	print	goose	99.632	9.766	84.668	8	cold re-run (fresh build, WARMUP=1)
+2026-12-08T02:04:48Z	c09d4b9	1000000	quiet	rust	38.582	2.714	35.668	8	cold re-run (fresh build, WARMUP=1)
+2026-12-08T02:04:48Z	c09d4b9	1000000	quiet	c	32.981	3.119	29.223	8	cold re-run (fresh build, WARMUP=1)
+2026-12-08T02:04:48Z	c09d4b9	1000000	quiet	goose	42.490	5.509	38.169	8	cold re-run (fresh build, WARMUP=1)
+2026-12-08T02:04:53Z	c09d4b9	1000000	print	asm	1309.411	6.134	1305.231	3	cold re-run (fresh build, WARMUP=1)
+2026-12-08T02:04:59Z	c09d4b9	1000	print	subleq	1368.338	40.687	1338.089	3	cold re-run (fresh build, WARMUP=1)

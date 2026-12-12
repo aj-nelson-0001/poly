@@ -42,13 +42,15 @@ run_bench() {
     for _ in $(seq 1 "$ITERATIONS"); do
         local t
         t=$( { time "$@" >/dev/null 2>&1; } 2>&1 | grep real | sed 's/[^0-9.]//g' )
-        # Convert seconds to milliseconds (approximate)
-        local ms
-        ms=$(echo "$t * 1000" | bc 2>/dev/null || echo "0")
-        total_ms=$(echo "$total_ms + $ms" | bc 2>/dev/null || echo "$total_ms")
+        # `time` prints seconds (e.g. 0m3.690s, stripped to 03.690); convert to
+        # milliseconds. awk is used instead of bc, which is not installed on
+        # every host and silently turned every measurement into 0ms.
+        total_ms=$(awk -v total="$total_ms" -v t="${t:-0}" \
+            'BEGIN { printf "%.3f", total + t * 1000 }')
     done
     local avg
-    avg=$(echo "scale=1; $total_ms / $ITERATIONS" | bc 2>/dev/null || echo "$total_ms")
+    avg=$(awk -v total="$total_ms" -v n="$ITERATIONS" \
+        'BEGIN { printf "%.1f", total / n }')
     echo "$label: avg ${avg}ms over $ITERATIONS runs"
 }
 
@@ -94,6 +96,21 @@ else
     run_bench "  Execution" "$TMPDIR_BENCH/asm_bench"
     echo "  Transpile: ${ASM_TRANSPILE_MS}ms"
 fi
+
+# --- Subleq backend ---
+echo ""
+echo "--- Subleq backend ---"
+# The subleq target needs no external toolchain: the CLI transpiles, assembles
+# the SUBleq image and interprets it in-process, so this section runs on every
+# host. `-o` keeps the image in the temp dir (the default would write
+# `<source>.subleq` next to the source and dirty the tree).
+T_START=$(date +%s%N)
+"$POLY_CLI" --target subleq --emit-subleq "$POLY_SRC" > "$TMPDIR_BENCH/subleq_bench.subleq" 2>/dev/null
+T_END=$(date +%s%N)
+SUBLEQ_TRANSPILE_MS=$(( (T_END - T_START) / 1000000 ))
+run_bench "  Execution" "$POLY_CLI" --target subleq "$POLY_SRC" -o "$TMPDIR_BENCH/subleq_bench.subleq"
+echo "  Transpile: ${SUBLEQ_TRANSPILE_MS}ms"
+echo "  Note: the run transpiles and assembles before interpreting, so it includes ~1 transpile"
 
 echo ""
 echo "=== Done ==="

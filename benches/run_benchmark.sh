@@ -22,6 +22,16 @@ fi
 
 ITERATIONS=${ITERATIONS:-5}
 
+# The asm backend emits Linux x86-64 (Linux syscalls, `_start`), so its section
+# is only benchmarked on a host where GNU as/ld can take that source. GNU as
+# wants `--64` for the width; Apple's assembler spells it `-arch x86_64`, which
+# is what the CLI passes on macOS.
+if [ "$(uname -s)" = "Darwin" ]; then
+    AS_ARCH_FLAGS="-arch x86_64"
+else
+    AS_ARCH_FLAGS="--64"
+fi
+
 run_bench() {
     local label="$1"
     shift
@@ -72,14 +82,18 @@ echo "  Transpile: ${C_TRANSPILE_MS}ms"
 # --- Asm backend ---
 echo ""
 echo "--- Asm backend ---"
-T_START=$(date +%s%N)
-"$POLY_CLI" --target asm --emit-asm "$POLY_SRC" > "$TMPDIR_BENCH/asm_bench.S" 2>/dev/null
-T_END=$(date +%s%N)
-ASM_TRANSPILE_MS=$(( (T_END - T_START) / 1000000 ))
-as --64 -o "$TMPDIR_BENCH/asm_bench.o" "$TMPDIR_BENCH/asm_bench.S" 2>/dev/null
-ld -o "$TMPDIR_BENCH/asm_bench" "$TMPDIR_BENCH/asm_bench.o" 2>/dev/null
-run_bench "  Execution" "$TMPDIR_BENCH/asm_bench"
-echo "  Transpile: ${ASM_TRANSPILE_MS}ms"
+if [ "$(uname -s)" != "Linux" ]; then
+    echo "  skipped: the asm target emits Linux x86-64, which this host cannot assemble and link"
+else
+    T_START=$(date +%s%N)
+    "$POLY_CLI" --target asm --emit-asm "$POLY_SRC" > "$TMPDIR_BENCH/asm_bench.S" 2>/dev/null
+    T_END=$(date +%s%N)
+    ASM_TRANSPILE_MS=$(( (T_END - T_START) / 1000000 ))
+    as $AS_ARCH_FLAGS -o "$TMPDIR_BENCH/asm_bench.o" "$TMPDIR_BENCH/asm_bench.S" 2>/dev/null
+    ld -o "$TMPDIR_BENCH/asm_bench" "$TMPDIR_BENCH/asm_bench.o" 2>/dev/null
+    run_bench "  Execution" "$TMPDIR_BENCH/asm_bench"
+    echo "  Transpile: ${ASM_TRANSPILE_MS}ms"
+fi
 
 echo ""
 echo "=== Done ==="

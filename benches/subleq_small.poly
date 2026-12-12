@@ -1,0 +1,22 @@
+# Benchmark: the same accumulation loop as asm_benchmark.poly, sized for the
+# SUBleq interpreter.
+#
+# WHAT IT MEASURES
+# Sums 0..10_000 inclusive -- the same induction variable, accumulation and
+# i32 arithmetic as asm_benchmark.poly, just 100x fewer iterations. The 1M loop
+# in asm_benchmark.poly is the honest comparison against the native backends, but
+# it takes seconds in the interpreted SUBleq VM; this one finishes in well
+# under a second, so `benches/run_benchmark.sh` can time the interpreter on
+# every run without making the script slow.
+#
+# HOW TO RUN
+#   poly --target subleq benches/subleq_small.poly -o /tmp/small.subleq
+#
+# Expected output: 50005000
+fn main()
+    var total i32 := 0
+    loop i 0..10000
+        total := total + i
+    end loop
+    put total
+end fn

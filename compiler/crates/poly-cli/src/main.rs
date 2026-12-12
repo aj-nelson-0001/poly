@@ -1642,6 +1642,7 @@ fn generate_asm_project(source_path: &Path, output_dir: &Path) -> Result<()> {
     let source_path_out = output_dir.join("main.S");
     std::fs::write(&source_path_out, &code)
         .with_context(|| format!("Failed to write {}", source_path_out.display()))?;
+    let as_flags = as_arch_flags();
     let makefile = format!(
         "# Auto-generated Makefile for Poly asm project\n\
 # Source: {}\n\
@@ -1654,13 +1655,14 @@ main: main.o\n\
 \tld -o $@ $<\n\
 \n\
 main.o: main.S\n\
-\tas --64 -o $@ $<\n\
+\tas {} -o $@ $<\n\
 \n\
 run: main\n\
 \t./main\n\
 \n\
 clean:\n\
 \trm -f main main.o\n",
+        as_flags,
         source_path
             .file_name()
             .unwrap_or_default()
@@ -1868,6 +1870,17 @@ poly --emit-subleq main.poly\n\
     Ok(())
 }
 
+/// Architecture flag for `as`. Linux `as` is GNU binutils and wants `--64`;
+/// macOS `as` is Apple clang's assembler, which rejects `--64` and instead
+/// takes `-arch x86_64`.
+fn as_arch_flags() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "-arch x86_64"
+    } else {
+        "--64"
+    }
+}
+
 /// Verify generated x86-64 assembly syntax using `as`.
 fn verify_asm_compiles(code: &str) -> Result<()> {
     use std::process::Command;
@@ -1876,12 +1889,12 @@ fn verify_asm_compiles(code: &str) -> Result<()> {
     let output_path = temp_dir.join("check.o");
     std::fs::write(&source_path, code).context("Failed to write temporary assembly source")?;
     let output = Command::new("as")
-        .arg("--64")
+        .args(as_arch_flags().split_whitespace())
         .arg("-o")
         .arg(&output_path)
         .arg(&source_path)
         .output()
-        .context("Failed to run `as`. Is GNU binutils installed?");
+        .context("Failed to run `as`. Is a system assembler installed?");
     let _ = std::fs::remove_dir_all(&temp_dir);
     let output = output?;
     if output.status.success() {

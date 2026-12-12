@@ -357,6 +357,7 @@ For the 2.0.0-preview.1 highlights, see [CHANGELOG.md](CHANGELOG.md).
 | Asm | Linux x86-64 assembly subset (CLI only; absent from the browser module) | GNU assembler and linker (Linux CI) |
 | JS | ES2020 orchestration subset, no runtime dependencies | `node --check` plus execution (Linux CI) |
 | Goose | Goose orchestration subset | `goose check` plus execution (when the `goose` toolchain is available) |
+| SUBleq | Scalars, loops and fixed-size integer arrays, assembled to a 64-bit cell image (included in the browser module) | Built-in VM, no external toolchain |
 | C++ | Reserved only | Explicitly rejected; no backend exists |
 
 For the complete feature boundary, see [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md). For foreign block syntax and C

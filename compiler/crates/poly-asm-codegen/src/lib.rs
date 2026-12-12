@@ -796,7 +796,8 @@ impl AsmGenerator {
         // PIE links.
         self.output.push_str("\n.section .bss\n");
         self.output.push_str("_vec_arena:");
-        self.output.push_str("    .zero 8388608\n_vec_arena_end:\n\n");
+        self.output
+            .push_str("    .zero 8388608\n_vec_arena_end:\n\n");
         self.output.push_str(".section .text\n");
 
         // _vec_grow: rdi = descriptor. Returns new data pointer in rax and

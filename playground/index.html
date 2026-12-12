@@ -403,6 +403,7 @@ end fn"></textarea>
                             <option value="rust" selected>Rust</option>
                             <option value="c">C</option>
                             <option value="js">JavaScript</option>
+                            <option value="subleq">SUBleq</option>
                         </select>
                         <button class="btn" onclick="copyOutput()">Copy</button>
                     </div>
@@ -788,6 +789,9 @@ end fn`
             } else if (target === 'js') {
                 outputIcon.textContent = '🟨';
                 outputTitle.textContent = 'JavaScript Output';
+            } else if (target === 'subleq') {
+                outputIcon.textContent = '🔢';
+                outputTitle.textContent = 'SUBleq Output';
             } else {
                 outputIcon.textContent = '🦀';
                 outputTitle.textContent = 'Rust Output';

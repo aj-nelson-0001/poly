@@ -1881,13 +1881,35 @@ fn as_arch_flags() -> &'static str {
     }
 }
 
+/// The emitter writes GNU-style section directives, which Apple's assembler
+/// rejects. macOS only syntax-checks a Mach-O spelling of the same headers;
+/// the instruction stream and the emitted output are unchanged.
+fn mach_o_check_source(code: &str) -> String {
+    let mut translated = String::with_capacity(code.len() + 32);
+    for line in code.lines() {
+        match line.trim() {
+            ".section .text" => translated.push_str(".section __TEXT,__text"),
+            ".section .data" | ".section .bss" => translated.push_str(".section __DATA,__data"),
+            _ => translated.push_str(line),
+        }
+        translated.push('\n');
+    }
+    translated
+}
+
 /// Verify generated x86-64 assembly syntax using `as`.
 fn verify_asm_compiles(code: &str) -> Result<()> {
     use std::process::Command;
     let temp_dir = create_private_temp_dir("poly_asm")?;
     let source_path = temp_dir.join("check.S");
     let output_path = temp_dir.join("check.o");
-    std::fs::write(&source_path, code).context("Failed to write temporary assembly source")?;
+    let checked_code = if cfg!(target_os = "macos") {
+        mach_o_check_source(code)
+    } else {
+        code.to_string()
+    };
+    std::fs::write(&source_path, &checked_code)
+        .context("Failed to write temporary assembly source")?;
     let output = Command::new("as")
         .args(as_arch_flags().split_whitespace())
         .arg("-o")

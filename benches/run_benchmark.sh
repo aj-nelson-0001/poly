@@ -3,14 +3,16 @@
 # Measures transpile+compile time and execution time for a simple loop program.
 #
 # Every run appends one row per backend to benches/history.tsv, with the date,
-# git commit, iterations and avg/min/max milliseconds. That makes a slow patch
-# visible as a diff even after the console output has scrolled away.
+# git commit, host, iterations and avg/min/max milliseconds. That makes a slow
+# patch visible as a diff even after the console output has scrolled away, and
+# the host column keeps runs from different machines from reading as one series.
 #
 # Environment:
 #   ITERATIONS  timed runs per backend (default 5)
 #   HISTORY     TSV log of every row (default: ./history.tsv; use /dev/null
 #               to skip recording)
 #   BENCH_NOTE  free-form note stored in the `note` column
+#   BENCH_HOST  hostname stored in the `host` column (default: uname -n)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -24,6 +26,7 @@ trap 'rm -rf "$TMPDIR_BENCH"' EXIT
 
 HISTORY=${HISTORY:-$SCRIPT_DIR/history.tsv}
 BENCH_NOTE=${BENCH_NOTE:-}
+BENCH_HOST=${BENCH_HOST:-$(uname -n 2>/dev/null || echo unknown)}
 
 # The commit is part of every history row; a dirty tree is called out, since an
 # uncommitted experiment is otherwise indistinguishable from a release. The
@@ -102,10 +105,10 @@ record() {
     local stamp
     stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     if [ ! -s "$HISTORY" ]; then
-        printf 'date\tcommit\tbackend\tsource\titerations\tavg_ms\tmin_ms\tmax_ms\ttranspile_ms\tnote\n' >> "$HISTORY"
+        printf 'date\tcommit\thost\tbackend\tsource\titerations\tavg_ms\tmin_ms\tmax_ms\ttranspile_ms\tnote\n' >> "$HISTORY"
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$stamp" "$BENCH_COMMIT" "$backend" "$source" "$BENCH_RUNS" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$stamp" "$BENCH_COMMIT" "$BENCH_HOST" "$backend" "$source" "$BENCH_RUNS" \
         "$BENCH_AVG" "$BENCH_MIN" "$BENCH_MAX" "$transpile_ms" "$BENCH_NOTE" >> "$HISTORY"
 }
 

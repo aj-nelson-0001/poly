@@ -1,6 +1,6 @@
-date	commit	backend	source	iterations	avg_ms	min_ms	max_ms	transpile_ms	note
-2026-12-12T23:46:56Z	aad0780	rust	asm_benchmark.poly	5	6.8	5.0	9.0	76	
-2026-12-12T23:46:56Z	aad0780	c	asm_benchmark.poly	5	6.4	4.0	8.0	17	
-2026-12-12T23:46:57Z	aad0780	asm	asm_benchmark.poly	5	13.8	11.0	15.0	10	
-2026-12-12T23:47:17Z	aad0780	subleq	asm_benchmark.poly	5	3377.6	3362.0	3411.0	12	
-2026-12-12T23:47:18Z	aad0780	subleq	subleq_small.poly	5	57.2	53.0	61.0	12	
+date	commit	host	backend	source	iterations	avg_ms	min_ms	max_ms	transpile_ms	note
+2026-12-12T23:46:56Z	aad0780	big-lappy	rust	asm_benchmark.poly	5	6.8	5.0	9.0	76	
+2026-12-12T23:46:56Z	aad0780	big-lappy	c	asm_benchmark.poly	5	6.4	4.0	8.0	17	
+2026-12-12T23:46:57Z	aad0780	big-lappy	asm	asm_benchmark.poly	5	13.8	11.0	15.0	10	
+2026-12-12T23:47:17Z	aad0780	big-lappy	subleq	asm_benchmark.poly	5	3377.6	3362.0	3411.0	12	
+2026-12-12T23:47:18Z	aad0780	big-lappy	subleq	subleq_small.poly	5	57.2	53.0	61.0	12	

@@ -687,6 +687,7 @@ Poly/
 | [Best Practices](docs/archive/POLY_BEST_PRACTICES.md) | Idiomatic Poly patterns |
 | [Testing Guide](docs/archive/POLY_TESTING_GUIDE.md) | How to test Poly programs |
 | [Performance Guide](docs/archive/POLY_PERFORMANCE_GUIDE.md) | Optimization techniques |
+| [Benchmarks](benches/README.md) | Backend timings, SUBleq cases, and `history.tsv` columns |
 | [Security Guide](docs/archive/POLY_SECURITY_GUIDE.md) | **Running `poly` on untrusted files**, and security considerations |
 | [Security Audit Report](docs/archive/SECURITY_AUDIT_REPORT.md) | Compiler security audit: findings, fixes, and residual risk |
 | [Documentation Style Guide](POLY_DOCUMENTATION_STYLE_GUIDE.md) | Documentation and example conventions |

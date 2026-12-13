@@ -17,6 +17,7 @@ targets, tooling, and migration.
 | [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) | Goose backend scope and `#goose` block behavior |
 | [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) | SUBLEQ backend scope and `#subleq` block behavior |
 | [POLY_TARGET_EXPERIMENT_SIEVE.md](POLY_TARGET_EXPERIMENT_SIEVE.md) | One sieve program compiled for all six backends, with per-target findings |
+| [benches/README.md](benches/README.md) | Backend benchmark harness, both SUBleq cases, `history.tsv` columns, and the CI smoke limits |
 | [POLY_BACKEND_DEFECTS.md](POLY_BACKEND_DEFECTS.md) | Backend defects with repros, emitting code, fixes, and regression tests |
 | [POLY_API_REFERENCE.md](POLY_API_REFERENCE.md) | Current I/O, builtin, and runtime API reference |
 | [POLY_TUTORIAL.md](POLY_TUTORIAL.md) | Beginner tutorial covering I/O, error handling, and loop ranges |

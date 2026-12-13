@@ -210,6 +210,15 @@ jobs:
         shell: bash
         run: POLY=./compiler/target/release/poly benches/ci-smoke.sh
 
+      - name: Gate the SUBleq instruction count
+        # Wall-clock headroom can hide a fatter loop body, so count what the VM
+        # actually executes: the 10k case is 190,417 instructions (19 per
+        # iteration plus the prologue). One extra instruction per iteration
+        # fails even if the run stays well inside the smoke ceiling above.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: POLY=./compiler/target/release/poly benches/ci-steps.sh
+
   lint:
     name: Lint and documentation
     runs-on: ubuntu-latest

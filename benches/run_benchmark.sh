@@ -112,6 +112,17 @@ record() {
         "$BENCH_AVG" "$BENCH_MIN" "$BENCH_MAX" "$transpile_ms" "$BENCH_NOTE" >> "$HISTORY"
 }
 
+# report_phases <label> <source> — print the CLI's own transpile/assemble/
+# interpret split. `--timing` writes it to stderr, so stdout (the program's
+# output) is discarded.
+report_phases() {
+    local label="$1" src="$2" timing
+    timing=$("$POLY_CLI" --target subleq --timing "$src" -o "$TMPDIR_BENCH/phases.subleq" 2>&1 >/dev/null | sed -n 's/^timing: //p' | tail -n 1)
+    if [ -n "$timing" ]; then
+        echo "  Phases ($label): $timing"
+    fi
+}
+
 echo "=== Poly Backend Benchmark ==="
 echo "Source: $POLY_SRC"
 echo "Iterations: $ITERATIONS"
@@ -171,6 +182,7 @@ T_END=$(date +%s%N)
 SUBLEQ_TRANSPILE_MS=$(( (T_END - T_START) / 1000000 ))
 run_bench "  Execution" "$POLY_CLI" --target subleq "$POLY_SRC" -o "$TMPDIR_BENCH/subleq_bench.subleq"
 echo "  Transpile: ${SUBLEQ_TRANSPILE_MS}ms"
+report_phases "1M" "$POLY_SRC"
 echo "  Note: the run transpiles and assembles before interpreting, so it includes ~1 transpile"
 record subleq "$SRC_NAME" "$SUBLEQ_TRANSPILE_MS"
 
@@ -193,6 +205,7 @@ T_END=$(date +%s%N)
 SMALL_TRANSPILE_MS=$(( (T_END - T_START) / 1000000 ))
 run_bench "  Execution" "$POLY_CLI" --target subleq "$SMALL_SRC" -o "$TMPDIR_BENCH/subleq_small.subleq"
 echo "  Transpile: ${SMALL_TRANSPILE_MS}ms"
+report_phases "10k" "$SMALL_SRC"
 record subleq "$SMALL_NAME" "$SMALL_TRANSPILE_MS"
 
 echo ""

@@ -199,6 +199,17 @@ jobs:
         shell: bash
         run: POLY=./compiler/target/release/poly benches/sieve100/ci-smoke.sh
 
+      - name: Smoke-check the small SUBleq case
+        # The interpreted SUBleq VM is ~50x slower than the native loop, so a
+        # lost fast path or an accidental O(n^2) in assembly shows up as
+        # seconds rather than milliseconds. The 500 ms ceiling is far above the
+        # release CLI's ~15 ms here, leaving room for a noisy shared runner
+        # while still catching a 5-10x regression; see benches/README.md. No
+        # external toolchain is needed.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: POLY=./compiler/target/release/poly benches/ci-smoke.sh
+
   lint:
     name: Lint and documentation
     runs-on: ubuntu-latest

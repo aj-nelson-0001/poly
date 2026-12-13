@@ -101,6 +101,10 @@ struct ParsedArgs {
     target_explicit: bool,
     output_path: Option<PathBuf>,
     strict: bool,
+    /// Print the executed instruction count after a SUBLEQ run.
+    steps: bool,
+    /// Print the transpile/assemble/interpret split after a SUBLEQ run.
+    timing: bool,
     positionals: Vec<String>,
 }
 
@@ -127,6 +131,8 @@ fn parse_args(raw_args: &[String]) -> Result<ParsedArgs> {
     // `--strict` rejects calls to foreign functions that have no explicit
     // `extern <target> fn ...` declaration (audit risk 1 mitigation).
     let mut strict = false;
+    let mut steps = false;
+    let mut timing = false;
     let mut positionals = Vec::new();
 
     let mut i = 1; // skip argv[0]
@@ -169,6 +175,8 @@ fn parse_args(raw_args: &[String]) -> Result<ParsedArgs> {
                 output_path = Some(PathBuf::from(path));
             }
             "--strict" => strict = true,
+            "--steps" => steps = true,
+            "--timing" => timing = true,
             other if other.starts_with("--") => {
                 bail!(
                     "Unknown option '{}'. Run 'poly --help' for usage information.",
@@ -205,6 +213,8 @@ fn parse_args(raw_args: &[String]) -> Result<ParsedArgs> {
         target_explicit: explicit_target.is_some(),
         output_path,
         strict,
+        steps,
+        timing,
         positionals,
     })
 }
@@ -249,6 +259,10 @@ fn main() -> Result<()> {
         eprintln!("  --emit-goose      Print transpiled Goose instead of compiling");
         eprintln!("  --emit-subleq     Print transpiled SUBLEQ assembly instead of compiling");
         eprintln!(
+            "  --steps           Print the executed SUBLEQ instruction count (subleq target)"
+        );
+        eprintln!("  --timing          Print transpile/assemble/interpret times (subleq target)");
+        eprintln!(
             "  --intermediate-representation  Print the IR pipeline output (rust target only)"
         );
         eprintln!("  --ir                           Alias for --intermediate-representation");
@@ -271,6 +285,8 @@ fn main() -> Result<()> {
     let target = parsed.target;
     let custom_output = parsed.output_path;
     let strict = parsed.strict;
+    let print_steps = parsed.steps;
+    let print_timing = parsed.timing;
 
     match parsed.command {
         Command::Help => {
@@ -293,6 +309,12 @@ fn main() -> Result<()> {
             println!("  --emit-js         Print transpiled JavaScript instead of compiling");
             println!("  --emit-goose      Print transpiled Goose instead of compiling");
             println!("  --emit-subleq     Print transpiled SUBLEQ assembly instead of compiling");
+            println!(
+                "  --steps           Print the executed SUBLEQ instruction count (subleq target)"
+            );
+            println!(
+                "  --timing          Print transpile/assemble/interpret times (subleq target)"
+            );
             println!(
                 "  --intermediate-representation  Print the IR pipeline output (rust target only)"
             );
@@ -848,19 +870,33 @@ fn main() -> Result<()> {
                     let source = std::fs::read_to_string(&path)
                         .with_context(|| format!("Failed to read file: {}", path.display()))?;
                     warn_dependencies_ignored(&source, &target);
+                    let started = std::time::Instant::now();
                     let code = poly_transpiler::Transpiler::new()
                         .transpile_subleq_checked(&source)
                         .map_err(|e| anyhow::anyhow!(e))?;
+                    let transpile_ms = started.elapsed().as_secs_f64() * 1000.0;
                     std::fs::write(&output_path, &code)
                         .with_context(|| format!("Failed to write {}", output_path.display()))?;
+                    let started = std::time::Instant::now();
                     let image = assemble_subleq(&code)?;
+                    let assemble_ms = started.elapsed().as_secs_f64() * 1000.0;
                     println!(
                         "Generated {} -> {} ({} words)",
                         path.display(),
                         output_path.display(),
                         image.len()
                     );
-                    run_subleq_image(&image)?;
+                    let started = std::time::Instant::now();
+                    let steps = run_subleq_image(&image)?;
+                    let interpret_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    if print_timing {
+                        eprintln!(
+                            "timing: transpile_ms={transpile_ms:.1} assemble_ms={assemble_ms:.1} interpret_ms={interpret_ms:.1}"
+                        );
+                    }
+                    if print_steps {
+                        eprintln!("steps: {steps}");
+                    }
                 }
             }
             Ok(())
@@ -1590,8 +1626,9 @@ impl<W: io::Write> io::Write for FlushWriter<W> {
     }
 }
 
-/// Run an assembled image against the process's stdin/stdout.
-fn run_subleq_image(image: &poly_subleq_codegen::Image) -> Result<()> {
+/// Run an assembled image against the process's stdin/stdout and return the
+/// number of instructions it executed.
+fn run_subleq_image(image: &poly_subleq_codegen::Image) -> Result<u64> {
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let mut output = FlushWriter(io::stdout());
@@ -1606,7 +1643,7 @@ fn run_subleq_image(image: &poly_subleq_codegen::Image) -> Result<()> {
             outcome.steps()
         );
     }
-    Ok(())
+    Ok(outcome.steps())
 }
 
 /// Generate a standalone assembly project from a Poly source file.

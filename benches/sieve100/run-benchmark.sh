@@ -28,10 +28,12 @@
 #   ASM_RUNS    timed runs for the asm binary (default: 3)
 #   SUBLEQ_RUNS timed runs for the subleq VM (default: 3)
 #   HISTORY     TSV log of every timed row (default: ./history.tsv)
+#   BENCH_HOST  hostname stored in the `host` column (default: uname -n)
 #
 # Every hyperfine table is appended to HISTORY, one row per backend, with the
-# date, git commit, count, mode, mean/σ/min, and run count. That makes a slow
-# patch visible as a diff even after the raw console output is gone.
+# date, git commit, host, count, mode, mean/σ/min, and run count. That makes a
+# slow patch visible as a diff even after the raw console output is gone, and
+# the host column keeps runs from different machines from reading as one series.
 #
 # Output is always verified in print mode first, whichever mode is timed, so
 # a quiet timing can never silently benchmark a program that prints nothing.
@@ -52,6 +54,7 @@ poly=${POLY:-$root/compiler/target/debug/poly}
 goose=${GOOSE:-goose}
 cc=${CC:-cc}
 history=${HISTORY:-$here/history.tsv}
+host=${BENCH_HOST:-$(uname -n 2>/dev/null || echo unknown)}
 
 case $mode in
 print | quiet | both) ;;
@@ -214,6 +217,7 @@ record() {
     LOGBENCH_MODE=$mode \
         LOGBENCH_COUNT=${LOGBENCH_COUNT:-$count} \
         LOGBENCH_COMMIT=$commit \
+        LOGBENCH_HOST=$host \
         LOGBENCH_HISTORY=$history \
         python3 - "$json" "$@" <<'PY'
 import json, os, sys
@@ -228,19 +232,20 @@ if len(results) != len(backends):
 mode = os.environ["LOGBENCH_MODE"]
 count = os.environ["LOGBENCH_COUNT"]
 commit = os.environ["LOGBENCH_COMMIT"]
+host = os.environ["LOGBENCH_HOST"]
 history = os.environ["LOGBENCH_HISTORY"]
 stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 new = not os.path.exists(history) or os.path.getsize(history) == 0
 with open(history, "a") as f:
     if new:
-        f.write("date\tcommit\tcount\tmode\tbackend\tmean_ms\t"
+        f.write("date\tcommit\thost\tcount\tmode\tbackend\tmean_ms\t"
                 "sigma_ms\tmin_ms\truns\tnote\n")
     for name, r in zip(backends, results):
         # A single run has no sample standard deviation; hyperfine reports
         # null there rather than 0.
         sigma = r.get("stddev") or 0.0
-        f.write("{}\t{}\t{}\t{}\t{}\t{:.3f}\t{:.3f}\t{:.3f}\t{}\t\n".format(
-            stamp, commit, count, mode, name,
+        f.write("{}\t{}\t{}\t{}\t{}\t{}\t{:.3f}\t{:.3f}\t{:.3f}\t{}\t\n".format(
+            stamp, commit, host, count, mode, name,
             r["mean"] * 1000, sigma * 1000, r["min"] * 1000, len(r["times"])))
 PY
 }

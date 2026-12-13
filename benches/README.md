@@ -64,6 +64,12 @@ One tab-separated row per backend per run:
 | `transpile_ms` | 76 | emission/CLI phase, not execution |
 | `note` | empty | `BENCH_NOTE` for that run |
 
+`sieve100/history.tsv` uses a narrower schema -- one row per backend per run
+with `date`, `commit`, `host`, `count`, `mode`, `backend`, `mean_ms`,
+`sigma_ms`, `min_ms`, `runs` and `note`. It carries the same `host` column and
+the same `BENCH_HOST` default, so the two logs can be read side by side; older
+rows written before the column existed were migrated with `big-lappy`.
+
 `history.tsv` is excluded from the dirty-tree check, so appending rows never
 makes a clean checkout read as `+dirty`.
 
@@ -97,3 +103,72 @@ SMOKE_LIMIT_MS=1 POLY=./compiler/target/release/poly benches/ci-smoke.sh
 
 CI runs it on Linux after the 1M sieve smoke check. The SUBleq target needs no
 external toolchain, so the step only needs the release CLI.
+
+## Where the SUBleq time goes
+
+`perf` is not installed on every host, so the interpreter is profiled by
+sweeping the loop bound and counting the SUBleq instructions that actually run.
+The CLI's `-o` path transpiles, assembles and then interprets, so the total is
+linear in the iteration count:
+
+~~~
+time(n) = fixed + iterations x 19 x cost(instruction)
+~~~
+
+The 19 is not an estimate: `subleq run` prints the executed step count, and the
+deltas between bounds are exact multiples of it. 1k -> 10k is 171,020 steps
+over 9,000 iterations and 10k -> 100k is 1,710,020 over 90,000, both 19.0
+instructions per iteration; only the prologue, the final iteration's exit
+branch and the decimal printer vary with the bound.
+
+Each bound was timed with `hyperfine --warmup 2 --runs 10` against both CLI
+builds (`compiler/target/release/poly` and the debug binary `run_benchmark.sh`
+defaults to):
+
+| bound | iterations | executed steps | release CLI | debug CLI |
+| --- | --- | --- | --- | --- |
+| 1k | 1,001 | 19,397 | 7.0 ms | 25.4 ms |
+| 10k | 10,001 | 190,417 | 9.0 ms | 55.0 ms |
+| 100k | 100,001 | 1,900,437 | 24.3 ms | 361 ms |
+| 1M | 1,000,001 | 19,000,457 | 165 ms | 3.39 s |
+
+Marginal cost per iteration is flat across three orders of magnitude: 157 ns
+between 100k and 1M and 175 ns between 1k and 100k on the release build, 3.37
+and 3.39 us on the debug build. The interpreter has no superlinear behaviour,
+so a bigger bound only buys more iterations, never more work per iteration.
+
+That leaves the 3.4 s debug run -- the number `history.tsv` records, since the
+harness defaults to the debug CLI -- as two parts:
+
+| Part | Time | Share |
+| --- | --- | --- |
+| startup, transpile, assemble (fixed) | ~23 ms | 0.7% |
+| interpreting 19,000,457 instructions | ~3.37 s | 99.3% |
+
+which is ~177 ns per executed instruction on the debug build and ~8.3 ns on the
+release build -- the whole 21x gap is the build, not the program. Inside one
+iteration the 19 instructions split like this:
+
+| Role | Instructions | Share | Time in the 3.39 s debug run |
+| --- | --- | --- | --- |
+| loop condition: build `bound - i`, branch | 6 | 32% | ~1.06 s |
+| `total := total + i` | 11 | 58% | ~1.95 s |
+| increment `i`, jump back | 2 | 11% | ~0.35 s |
+
+So 42% of the time is loop bookkeeping and 58% is the add itself: SUBleq has no
+add, so the addition is done as two negations plus a subtract across scratch
+cells, and every one of those is a full interpreter dispatch. Speeding this up
+means making each dispatch cheaper (a tighter VM loop), not changing how many
+there are.
+
+Reproduce with a bound-sized copy of `subleq_small.poly`:
+
+~~~bash
+for n in 1000 10000 100000 1000000; do
+    sed "s/0\.\.10000/0..$n/" benches/subleq_small.poly > /tmp/s$n.poly
+done
+hyperfine -N --warmup 2 --runs 10 \
+    './compiler/target/release/poly --target subleq /tmp/s1000000.poly -o /tmp/x.subleq'
+../subleq/target/release/subleq run /tmp/s1000000.subleq --limit 3000000000
+# halted after 19000457 steps (on stderr)
+~~~

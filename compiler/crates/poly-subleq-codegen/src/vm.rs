@@ -90,7 +90,10 @@ pub fn execute<R: Read, W: Write>(
 ) -> Result<Outcome, VmError> {
     let mut memory = image.words.clone();
     let length = memory.len();
-    let mut pc: i64 = image.entry();
+    // Operands are compared as unsigned words, so the same check rejects a
+    // leftover negative address and one past the end of memory.
+    let width = length as u64;
+    let mut pc = image.entry() as usize;
     let mut steps: u64 = 0;
     let mut written: u64 = 0;
 
@@ -99,14 +102,11 @@ pub fn execute<R: Read, W: Write>(
             output.flush()?;
             return Ok(Outcome::StepLimit { steps });
         }
-        let instruction = pc as usize;
-        if pc < 0 || instruction + 2 >= length {
-            return Err(VmError::BadPc(pc));
-        }
-
-        let a = memory[instruction];
-        let b = memory[instruction + 1];
-        let c = memory[instruction + 2];
+        // Fetch all three words behind one range check; a truncated tail is a
+        // bad program counter, exactly as before.
+        let Some(&[a, b, c]) = memory.get(pc..pc.saturating_add(3)) else {
+            return Err(VmError::BadPc(pc as i64));
+        };
         steps += 1;
 
         if a == -1 {
@@ -134,27 +134,35 @@ pub fn execute<R: Read, W: Write>(
             continue;
         }
 
-        let source = cell_index(a, length)?;
-        let target = cell_index(b, length)?;
-        memory[target] = memory[target].wrapping_sub(memory[source]);
+        if (a as u64) >= width {
+            return Err(VmError::BadCell(a));
+        }
+        if (b as u64) >= width {
+            return Err(VmError::BadCell(b));
+        }
+        let source = a as usize;
+        let target = b as usize;
+        let value = memory[target].wrapping_sub(memory[source]);
+        memory[target] = value;
 
-        if memory[target] <= 0 {
+        if value <= 0 {
             if c < 0 {
                 output.flush()?;
                 return Ok(Outcome::Halted { steps });
             }
-            pc = c;
+            pc = c as usize;
         } else {
             pc += 3;
         }
     }
 }
 
+#[inline]
 fn cell_index(address: i64, length: usize) -> Result<usize, VmError> {
-    if address < 0 || address as usize >= length {
-        Err(VmError::BadCell(address))
-    } else {
+    if (address as u64) < length as u64 {
         Ok(address as usize)
+    } else {
+        Err(VmError::BadCell(address))
     }
 }
 

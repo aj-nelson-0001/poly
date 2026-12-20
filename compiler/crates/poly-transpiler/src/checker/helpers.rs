@@ -34,6 +34,7 @@ pub(crate) fn unify_declared(
     }
     match (declared, actual) {
         (PolyType::Vec(a), PolyType::Vec(b)) => unify_declared(a, b, generics, bindings),
+        (PolyType::Vec(a), PolyType::Array(b, _)) => unify_declared(a, b, generics, bindings),
         (PolyType::Map(ak, av), PolyType::Map(bk, bv)) => {
             unify_declared(ak, bk, generics, bindings);
             unify_declared(av, bv, generics, bindings);
@@ -152,7 +153,17 @@ pub(crate) fn compatible(actual: &PolyType, expected: &PolyType) -> bool {
         (a, b) if is_numeric(a) && is_numeric(b) => numeric_rank(a) <= numeric_rank(b),
         // An empty array literal is polymorphic and may initialize any container.
         (PolyType::Vec(inner), _) if matches!(**inner, PolyType::Unknown) => true,
-        (PolyType::Array(a, _), PolyType::Array(b, _)) => compatible(a, b),
+        (PolyType::Array(a, a_len), PolyType::Array(b, b_len)) => {
+            a_len == b_len && compatible(a, b)
+        }
+        // An array literal can initialize an explicitly declared `Vec<T>`,
+        // and an empty literal can initialize any heap collection.
+        (PolyType::Array(a, _), PolyType::Vec(b)) => compatible(a, b),
+        (PolyType::Array(inner, _), PolyType::Map(..) | PolyType::Set(..))
+            if matches!(**inner, PolyType::Unknown) =>
+        {
+            true
+        }
         (PolyType::Vec(a), PolyType::Vec(b)) => {
             compatible(a, b) || (is_numeric(a) && is_numeric(b))
         }
@@ -324,7 +335,15 @@ pub(crate) fn annotation_type(annotation: &TypeAnnotation) -> PolyType {
             Box::new(annotation_type(ok)),
             Box::new(annotation_type(err)),
         ),
-        TypeAnnotation::Array(inner, _) => PolyType::Vec(Box::new(annotation_type(inner))),
+        TypeAnnotation::Array(inner, size) => {
+            let length = match size.as_ref() {
+                poly_parser::ast::Expression::IntLiteral(value) => {
+                    value.parse::<usize>().unwrap_or(0)
+                }
+                _ => 0,
+            };
+            PolyType::Array(Box::new(annotation_type(inner)), length)
+        }
         TypeAnnotation::Tuple(types) => {
             PolyType::Tuple(types.iter().map(annotation_type).collect())
         }

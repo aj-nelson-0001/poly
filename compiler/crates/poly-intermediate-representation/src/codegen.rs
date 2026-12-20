@@ -3853,7 +3853,54 @@ impl IntermediateRepresentationCodeGen {
                 }
             }
         }
+        // Fixed-size array declarations and unannotated array literals emit a
+        // Rust array (`[T; N]`) instead of a heap `Vec`. Explicit `Vec<T>`,
+        // `Map<K, V>`, and `Set<T>` declarations keep the vector/collection
+        // lowering.
+        if let Expr::Array(elements) = value {
+            let explicit_vec = matches!(declared_type, Some(Type::Vec(_)))
+                || matches!(declared_type, Some(Type::Named(name)) if name == "bytes")
+                || matches!(
+                    declared_type,
+                    Some(Type::Generic { name, .. })
+                        if matches!(name.as_str(), "Vec" | "Map" | "Set")
+                );
+            if !explicit_vec {
+                let element_type = match declared_type {
+                    Some(Type::Array(inner, _)) => Some(inner.as_ref()),
+                    _ => None,
+                };
+                return self.gen_fixed_array(elements, element_type);
+            }
+        }
         self.gen_expr(value)
+    }
+
+    /// Render an array literal as a fixed-size Rust array (`[a, b, c]`) so the
+    /// value lives on the stack; nested array literals stay fixed too unless
+    /// the declared element type is an explicit heap collection.
+    fn gen_fixed_array(
+        &self,
+        elements: &[Expr],
+        element_type: Option<&Type>,
+    ) -> Result<String, String> {
+        let fixed_nested = matches!(element_type, None | Some(Type::Array(_, _)));
+        let rendered: Vec<String> = elements
+            .iter()
+            .map(|element| {
+                if fixed_nested {
+                    if let Expr::Array(inner) = element {
+                        let inner_type = match element_type {
+                            Some(Type::Array(inner, _)) => Some(inner.as_ref()),
+                            _ => None,
+                        };
+                        return self.gen_fixed_array(inner, inner_type);
+                    }
+                }
+                self.gen_expr(element)
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        Ok(format!("[{}]", rendered.join(", ")))
     }
 
     fn gen_pattern(&self, pattern: &Pattern) -> Result<String, String> {

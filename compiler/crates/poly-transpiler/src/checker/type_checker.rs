@@ -923,7 +923,7 @@ impl TypeChecker {
                         self.require_compatible(&ty, &element_type, "array element".to_string());
                     }
                 }
-                PolyType::Vec(Box::new(element_type))
+                PolyType::Array(Box::new(element_type), elements.len())
             }
             Expression::TupleLiteral(elements) => PolyType::Tuple(
                 elements
@@ -950,6 +950,7 @@ impl TypeChecker {
                 let iterable_type = self.check_expression(iterable);
                 let element_type = match &iterable_type {
                     PolyType::Vec(inner) => (**inner).clone(),
+                    PolyType::Array(inner, _) => (**inner).clone(),
                     PolyType::Iterator(inner) => (**inner).clone(),
                     PolyType::String => PolyType::Char,
                     _ => PolyType::Unknown,
@@ -1026,6 +1027,7 @@ impl TypeChecker {
                             let value_type = self.check_expression(value);
                             let element_type = match value_type {
                                 PolyType::Vec(inner) => *inner,
+                                PolyType::Array(inner, _) => *inner,
                                 PolyType::Iterator(inner) => *inner,
                                 PolyType::String => PolyType::Char,
                                 other => other,
@@ -1748,7 +1750,9 @@ impl TypeChecker {
         // Vectors use their element type; strings iterate over `Char`.
         if matches!(method, "map" | "filter" | "reduce" | "sort_by") {
             match &object_type {
-                PolyType::Vec(inner) => return self.check_hof_method(method, inner, args),
+                PolyType::Vec(inner) | PolyType::Array(inner, _) => {
+                    return self.check_hof_method(method, inner, args)
+                }
                 // Iterator map/filter stay lazy iterators (the chain is
                 // consumed by a later `.sum()`/`.collect()` or a loop).
                 PolyType::Iterator(inner) => match method {
@@ -1939,6 +1943,44 @@ impl TypeChecker {
                         }
                     }
                     PolyType::Option(Box::new((**inner).clone()))
+                }
+                _ => self.unknown_method(method, &object_type),
+            },
+            PolyType::Array(inner, _) => match method {
+                "iter" => {
+                    self.expect_no_arguments(method, &argument_types, PolyType::Unknown);
+                    PolyType::Iterator(Box::new((**inner).clone()))
+                }
+                "len" => self.expect_no_arguments(method, &argument_types, PolyType::I32),
+                "enumerate" => PolyType::Unknown,
+                "join" => {
+                    self.expect_argument_count(method, &argument_types, 1);
+                    if let Some(separator) = argument_types.first() {
+                        self.require_compatible(
+                            separator,
+                            &PolyType::String,
+                            "`join` separator".to_string(),
+                        );
+                    }
+                    PolyType::String
+                }
+                "get" => {
+                    self.expect_argument_count(method, &argument_types, 1);
+                    if let Some(index) = argument_types.first() {
+                        if !is_integer(index) {
+                            self.error(TypeCheckError::new(format!(
+                                "`get` index must be an integer, got {}",
+                                index
+                            )));
+                        }
+                    }
+                    PolyType::Option(Box::new((**inner).clone()))
+                }
+                "push" | "pop" | "clear" | "reserve" => {
+                    self.error(TypeCheckError::new(format!(
+                        "`{method}` is not available on a fixed-size array; its size is fixed at compile time"
+                    )));
+                    PolyType::Unknown
                 }
                 _ => self.unknown_method(method, &object_type),
             },

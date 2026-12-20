@@ -33,3 +33,19 @@ date	commit	count	mode	backend	mean_ms	sigma_ms	min_ms	runs	note
 2026-12-08T02:04:48Z	c09d4b9	big-lappy	1000000	quiet	goose	42.490	5.509	38.169	8	cold re-run (fresh build, WARMUP=1)
 2026-12-08T02:04:53Z	c09d4b9	big-lappy	1000000	print	asm	1309.411	6.134	1305.231	3	cold re-run (fresh build, WARMUP=1)
 2026-12-08T02:04:59Z	c09d4b9	big-lappy	1000	print	subleq	1368.338	40.687	1338.089	3	cold re-run (fresh build, WARMUP=1)
+2026-12-19T16:58:05Z	1ae3560+dirty	big-lappy	1000	print	rust	3.002	1.375	1.575	8	
+2026-12-19T16:58:05Z	1ae3560+dirty	big-lappy	1000	print	c	3.912	0.993	2.854	8	
+2026-12-19T16:58:05Z	1ae3560+dirty	big-lappy	1000	print	goose	2.742	1.272	1.709	8	
+2026-12-19T16:58:05Z	1ae3560+dirty	big-lappy	1000	quiet	rust	7.824	3.690	2.919	8	
+2026-12-19T16:58:05Z	1ae3560+dirty	big-lappy	1000	quiet	c	5.663	1.586	3.040	8	
+2026-12-19T16:58:05Z	1ae3560+dirty	big-lappy	1000	quiet	goose	5.176	0.968	3.349	8	
+2026-12-19T16:58:06Z	1ae3560+dirty	big-lappy	1000	print	asm	3.038	0.225	2.887	3	
+2026-12-19T16:58:13Z	1ae3560+dirty	big-lappy	1000	print	subleq	1710.347	95.624	1649.109	3	
+2026-12-19T16:58:28Z	1ae3560+dirty	big-lappy	1000000	print	rust	102.011	14.427	84.622	8	
+2026-12-19T16:58:28Z	1ae3560+dirty	big-lappy	1000000	print	c	86.434	10.539	73.927	8	
+2026-12-19T16:58:28Z	1ae3560+dirty	big-lappy	1000000	print	goose	107.649	16.823	87.429	8	
+2026-12-19T16:58:30Z	1ae3560+dirty	big-lappy	1000000	quiet	rust	54.161	15.549	40.738	8	
+2026-12-19T16:58:30Z	1ae3560+dirty	big-lappy	1000000	quiet	c	31.914	1.976	30.127	8	
+2026-12-19T16:58:30Z	1ae3560+dirty	big-lappy	1000000	quiet	goose	44.755	7.202	36.735	8	
+2026-12-19T16:58:42Z	1ae3560+dirty	big-lappy	1000000	print	asm	1355.180	39.019	1326.651	3	
+2026-12-19T16:58:49Z	1ae3560+dirty	big-lappy	1000	print	subleq	1780.081	127.114	1647.844	3	

@@ -42,14 +42,15 @@ The JS backend currently supports:
 - scalar variable, `let`, and `const` declarations
 - primitive JS-compatible types: booleans, integers (emitted as `Number`; `/` on integers is wrapped in `Math.trunc` to
 preserve
-Poly's truncated division), `f32`/`f64`, `string`, and `ustring`
+Poly's truncated division), `f32`/`f64`, `string`, and `ustring` (the Rust target still lowers `string`/`ustring` to
+heap-backed `String`)
 - simple Poly functions without async or generics, emitted as top-level `function` declarations
 - plain structs without methods or generics, emitted as factory-style constructor functions, with struct literals lowering to
 `new Point({ x: 3, y: 4 })`
 - tuple literals and typed tuple declarations (arrays with `.N` index access)
 - assignments, arithmetic, comparisons, logical and bitwise operators
 - `if`/`else`, `while`, inclusive numeric `loop` ranges (with optional `step`), infinite loops, and `break`/`continue`
-- `for x in <iterable>` and `loop x in <collection>` lowering to `for (const x of ...)`
+- `loop x in <collection>` lowering to `for (const x of ...)`
 - `match` statements lowered to a `switch` over the scrutinee; `match` expressions in value position lower to an IIFE `switch`
 (literal, wildcard, and unit-enum patterns)
 - calls to functions defined in `#js` blocks
@@ -68,7 +69,8 @@ Unsupported constructs are rejected with guidance rather than miscompiled:
 - async/await and generators
 - closures (capturing and non-capturing)
 - file I/O (`to "file"`, `-append`) and all stdin `get` input (browser-hostile)
-- vectors and arrays with backend-specific operations beyond indexing/iteration
+- explicit `Vec<T>` vectors and array operations beyond literals, indexing, and iteration (fixed-size arrays `[T; N]`
+work for literals, indexing, and iteration)
 - method calls, `try` propagation, `if` expressions in value position, and unsafe blocks
 
 ## Type Mapping
@@ -78,9 +80,13 @@ Unsupported constructs are rejected with guidance rather than miscompiled:
 | `bool` | `boolean` |
 | `i8`..`i64`/`u8`..`u64` | `number` (integer division via `Math.trunc`) |
 | `f32`/`f64` | `number` |
-| `string`/`ustring` | `string` |
+| `string`/`ustring` | `string` (heap-backed in Rust; slice pending) |
 | `char` | single-character `string` |
+| `[T; N]` | array (fixed-size in Poly; default) |
 | `(T, U)` tuple | array with `.N` index access |
+
+Array literals default to fixed-size arrays (`[T; N]`); explicit `Vec<T>` is
+heap-backed in the Rust target.
 
 ## Strict Mode
 

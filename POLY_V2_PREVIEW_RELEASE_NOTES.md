@@ -8,16 +8,19 @@ remains the default and most complete backend. C is an
 intentionally narrow C11 orchestration backend, a Linux x86-64 assembly target is available through `--target asm` from the CLI, a JavaScript
 target through `--target js`, a Goose target through `--target goose`, and C++ syntax is reserved and explicitly rejected.
 
+Older preview notes below are historical. Current syntax uses fixed-size arrays
+by default; explicit heap-backed forms are being replaced slice by slice.
+
 ## What's New in 2.0.0-preview.24
 
 - **Fixed-size arrays reach the assembly and SUBLEQ backends.**
-  `var a Vec<i32> := [1, 2, 3]` with `a[i]` and `a[i] := v` now compiles for
+  `var a := [1, 2, 3]` (or `var a [i32; 3] := [1, 2, 3]`) with `a[i]` and `a[i] := v` now compiles for
   both, so a program that indexes a small table no longer needs a `#asm` or
   `#subleq` escape hatch. Indexes may be constants or computed values. The
   SUBLEQ backend has no indirect addressing, so a load or store patches the
   operand word of its own instruction; indexes are not bounds-checked on either
   backend. A whole array cannot be assigned, compared, or `put` — only elements
-  can — and the CLI annotation is `Vec<T>`, not `[T; N]`.
+  can — and the CLI annotation accepts the inferred fixed-size form and `[T; N]`.
 - **`--check` must name its target.** A bare `poly --check file.poly` used to
   validate the Rust backend, so `poly --check Sieve-asm.poly` could report
   success without ever running the assembly emitter. It now exits non-zero and
@@ -337,8 +340,8 @@ For the 2.0.0-preview.3 and earlier highlights, see [CHANGELOG.md](CHANGELOG.md)
 identifier arms), struct literals (C99 compound literals), enum declarations with qualified enumerators in expressions and
 match
 patterns, plain stdin `get` with optional prompt, and non-capturing closures.
-- Added language-wide `pop()` on vectors: it type-checks as the element type and lowers to `pop().unwrap_or_default()` on the
-Rust target.
+- Added `pop()` on explicit `Vec` vectors (heap-backed): it type-checks as the element type and lowers to
+`pop().unwrap_or_default()` on the Rust target. Fixed-size arrays reject `pop()`.
 - Added span-precise source maps (`poly --source-map` reports exact statement-level line mappings) and UTF-16 LSP
 document-symbol ranges.
 - Fixed `--target c|asm -o <path>` output-path handling, the asm frame-size bug that clobbered locals below `%rsp`, `#asm`

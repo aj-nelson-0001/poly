@@ -54,6 +54,12 @@ Poly-side checks for opaque foreign calls.
 - Append output uses `put value to "file" -append` (Rust target; the C, asm, and JS backends reject file redirects).
 - `put` always writes a trailing newline. `error`, `warn`, and `info` write prefixed messages to stderr.
 
+## No-Heap Direction
+
+Array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are rejected on them. Explicit
+`Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to heap-backed Rust types and are being
+replaced by fixed-size forms. `map` and `filter` on a fixed array still collect into a `Vec` in the current Rust backend.
+
 ## Historical References
 
 Everything point-in-time — v1 guides, audit reports, blog drafts, old release notes, social copy, and superseded design
@@ -65,6 +71,8 @@ Also historical: `compiler/grammar/poly.bnf` (stale v1.5 draft; `POLY_GRAMMAR.md
 
 Archived files should be updated only when a statement would actively mislead a current reader, or when a current document
 needs to point at them. Examples marked `poly fragment` may retain version-specific syntax for historical explanation.
+Historical files may use heap-backed forms such as `Vec<T>`, `String`, or `ustring`; current syntax uses fixed-size arrays
+by default.
 
 ## Verification
 

@@ -189,8 +189,11 @@ test.
 These are documented backend scope, not bugs, and they are the real reason the
 sieve is not portable:
 
-- `c`, `asm`, and `subleq` have no vectors or arrays; `js` has fixed-size
-  literals but no `.push`; only `rust` has a growable buffer.
+- `c` has no vectors or arrays; `asm` supports fixed-size arrays
+  (`var a := [1, 2, 3]`) and growable vectors over a static bump arena;
+  `subleq` supports fixed-size arrays but not growable vectors; `js` has
+  fixed-size array literals but no `.push`; only `rust` has a heap-backed
+  growable buffer.
 - `js` refuses `get` as browser-hostile and `goose` has no `get` at all, so only
   `rust`, `c` (via `#c`), and `subleq` read stdin.
 - `subleq` collapses values to one cell and inlines functions, so an early

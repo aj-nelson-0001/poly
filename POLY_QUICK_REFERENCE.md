@@ -3,6 +3,13 @@
 This is a current v2 reference. Historical syntax belongs in the migration documents listed by
 [POLY_DOCUMENTATION_INDEX.md](POLY_DOCUMENTATION_INDEX.md).
 
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`),
+and `push`/`pop`/`clear`/`reserve` are rejected on them. Explicit `Vec<T>`,
+`Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to
+heap-backed Rust types and are being replaced by fixed-size forms. `map` and
+`filter` on a fixed array still collect into a `Vec` in the current Rust
+backend.
+
 ## Declarations and Operators
 
 ~~~poly
@@ -59,7 +66,7 @@ fn main()
     var fallback ustring := get --default unicode "anonymous"   # used on empty input
     var hidden ustring := get --mask unicode "*"   # echo * instead of typed keys
     var field ustring := get --until unicode ","   # stop at the delimiter (excluded)
-    var header bytes := get from "input.bin" --bytes 8   # read 8 bytes from a file
+    var header bytes := get from "input.bin" --bytes 8   # read 8 bytes (heap-backed bytes)
 end fn
 ~~~
 
@@ -92,10 +99,13 @@ fn main()
 end fn
 ~~~
 
+`var values := [10, 20, 30]` is a fixed-size array (`[i32; 3]`); `values.push(40)` is rejected because its size is
+fixed at compile time. Use an explicit `Vec<i32>` for a growable vector (heap-backed).
+
 Range endpoints are inclusive. `while condition ... end while`, `break`, and `continue` are also supported. The
 range start may be any expression (`loop i BUF..TOTAL - 1`); a var-less `loop 0..10` discards the counter. The
-C backend supports one numeric range per loop and a limited scalar collection form; complex collection types
-may require a `#c` helper. `spawn` and `step` are reserved words and cannot name variables or methods.
+C and asm backends require a numeric range loop; complex collection types may require a `#c` helper. `spawn` and
+`step` are reserved words and cannot name variables or methods.
 
 ## Methods, Movement, and Comparison
 
@@ -144,11 +154,31 @@ fn main()
 end fn
 ~~~
 
-Rust lowers `s := s + x` in loops to in-place `push_str` (amortized O(1)). C materializes concat with an
-emitted `poly_concat` helper and `.len()` via `strlen`; asm uses a static bump arena (`_str_arena`) for concat
-results. The JS target maps everything to native string operations. The Goose target lowers concat to
-`str(...)` and supports integer `.to_string()`, `.len`, and `.push`; other method calls are rejected with a
-`#goose` hint. Interpolation lowers to concatenation on every target (C formats through `printf`).
+These string forms are still heap-backed in the current Rust backend (`String`, `push_str`, `format!`); the
+fixed-size string slice is pending. C materializes concat with an emitted `poly_concat` helper and `.len()` via
+`strlen`; asm uses a static bump arena (`_str_arena`) for concat results. The JS target maps everything to native
+string operations. The Goose target lowers concat to `str(...)` and supports integer `.to_string()`, `.len()`, and
+`.push`; other method calls are rejected with a `#goose` hint. Interpolation lowers to concatenation on every
+target (C formats through `printf`).
+
+## Arrays and Heap-Backed Types
+
+~~~poly
+fn main()
+    var xs := [10, 20, 30]          # fixed-size [i32; 3] by default
+    var ys [i32; 3] := [1, 2, 3]    # explicit fixed-size type
+    put xs.len()                    # 3
+    put xs[1]                       # 20
+    xs[1] := 99                     # indexed store
+    var words := ["a", "b", "c"]
+    put words.join(",")             # a,b,c (join works on string arrays)
+end fn
+~~~
+
+`xs.push(4)` is rejected: `push` is not available on a fixed-size array; its size is fixed at compile time. Use an
+explicit `Vec<i32>` for a growable vector, but note that `Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and
+`ustring` are still heap-backed and are being replaced by fixed-size forms. `map` and `filter` on a fixed array
+still return a `Vec` in the current Rust backend.
 
 ## External Crates
 

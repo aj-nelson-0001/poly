@@ -14,7 +14,7 @@ in foreign language blocks (`#rust`, `#c`, `#asm`, `#js`, `#goose`, `#subleq`).
 **Core principles:**
 1. Poly provides the orchestration. Foreign blocks provide the definitions.
 2. One Poly source file produces one complete source file in the target language.
-3. No runtime. Poly adds zero overhead — it's just syntax sugar.
+3. No heap by default. Fixed-size values are the default; heap-backed forms are explicit and are being removed slice by slice.
 4. Explicit is better than implicit.
 5. Language-agnostic: Poly currently targets Rust, C, assembly, JavaScript, Goose, and SUBLEQ; other backends (such as C++)
 are reserved for future design.
@@ -271,7 +271,7 @@ add name, value            # shorthand for name := name + value
 sub name, value            # shorthand for name := name - value
 inc name                   # shorthand for name := name + 1
 dec name                   # shorthand for name := name - 1
-vector.pop()               # remove and yield the last element
+vector.pop()               # explicit Vec only (heap-backed); remove last element
 ~~~
 
 `add name, value` and `sub name, value` add or subtract `value` from
@@ -304,11 +304,20 @@ parser rejects them and suggests the explicit `name := name + value` form.
 | `f64` | `f64` | 64-bit float |
 | `isize` / `usize` | `isize` / `usize` | Platform integer |
 | `char` / `uchar` | `char` | Unicode scalar value (4 bytes) |
-| `string` | `String` | Byte-oriented string (grows by appending) |
-| `ustring` | `String` | UTF-8 Unicode string |
+| `string` | `String` | Byte-oriented string (heap-backed; fixed-size slice pending) |
+| `ustring` | `String` | UTF-8 Unicode string (heap-backed; fixed-size slice pending) |
 | `byte` | `u8` | Raw byte |
-| `bytes` | `Vec<u8>` | Byte buffer |
+| `bytes` | `Vec<u8>` | Byte buffer (heap-backed; fixed-size slice pending) |
+| `[T; N]` | `[T; N]` | Fixed-size array; length known at compile time |
 | `ptr T` | `*const T` | Raw pointer |
+
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`),
+and `push`/`pop`/`clear`/`reserve` are rejected on them. Explicit `Vec<T>`,
+`Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to
+heap-backed Rust types (`Vec`, `HashMap`, `HashSet`, `String`) and are being
+replaced by fixed-size forms. `map`/`filter` on a fixed array still collect
+into a `Vec` in the current Rust backend. Do not treat those forms as heap-free
+yet.
 
 **Complex types** (generics, enums, traits) should be written in `#rust` blocks using native Rust syntax. Tuples (`(i32, i32)`,
 indexed as `pair.0`) are part of the Poly surface.
@@ -354,9 +363,9 @@ put "Hello, {name}!"
 
 ~~~poly fragment
 var x := get                        # read from stdin
-var x ustring := get                # typed read
+var x ustring := get                # typed read (heap-backed string)
 var x := get from "file.txt"        # read from file
-var x := get from "file.txt" --bytes 42  # read N bytes
+var x := get from "file.txt" --bytes 42  # read N bytes (heap-backed bytes)
 ~~~
 
 ### Flags
@@ -490,6 +499,9 @@ fn greet(name: ustring)
     put "Hello, " + name + "!"
 end fn
 ~~~
+
+`ustring` is still heap-backed (`String`) in the current Rust backend; the
+fixed-size string slice is pending.
 
 **Complex functions** (generics, closures, async, trait bounds) go in `#rust` blocks:
 
@@ -625,7 +637,7 @@ use a float base (`2.0 ^ 0.5`).
 | `"hello"` | ASCII string |
 | `unicode "hello"` | Unicode string |
 | `true` / `false` | Boolean |
-| `[0x48, 0x65]` | Byte array |
+| `[0x48, 0x65]` | Fixed-size array literal (default) |
 
 Decimal digits with leading zeros are still decimal: `010` is ten, not
 octal. Octal needs the `0o` prefix (`0o10` is eight).
@@ -730,7 +742,8 @@ end fn
 ~~~
 
 **Output** (verbatim `--emit-rust`; the foreign block lands after
-`fn main`, and `put` of a concatenated string lowers to `format!`):
+`fn main`, and `put` of a concatenated string lowers to `format!` — the current
+heap-backed string lowering):
 ~~~rust
 // Generated from Poly source code
 #![allow(
@@ -821,7 +834,7 @@ put "Commands: set <key> <value>, get <key>, quit"
 
 while running
     put "> "
-    var input ustring := get
+    var input ustring := get   # heap-backed string (slice pending)
     var cmd, key, value := parse_command(input)
 
     if cmd = "quit"

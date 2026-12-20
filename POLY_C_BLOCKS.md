@@ -41,7 +41,7 @@ The C backend currently supports:
 
 - scalar variable, `let`, and `const` declarations
 - primitive C-compatible types: booleans, signed/unsigned integers through `i64`/`u64`, `f32`, `f64`, `char`, `string`, and
-`ustring`
+`ustring` (the Rust target still lowers `string`/`ustring` to heap-backed `String`)
 - plain structs without methods or generics, plus struct literals lowering to C99 compound literals
 - enum declarations emitting `typedef enum` with qualified enumerators; simple variant values and match patterns
 (payload-carrying variants are rejected)
@@ -84,7 +84,7 @@ The C backend rejects these Poly constructs with diagnostics:
 
 - file input, typed input flags (`--as`, `--bytes`, `--timeout`, `--mask`, `--until`), and `get ... from ...`
 - `put ... to ...` redirects
-- vectors, arrays, maps, sets, and option/result values
+- vectors, arrays (including fixed-size `[T; N]`), maps, sets, and option/result values
 - capturing closures, method calls, async, generic functions, and generic structs
 - payload-carrying enum variants and structured/guarded match patterns
 - file I/O flags and Rust-only runtime builtins

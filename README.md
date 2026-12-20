@@ -28,7 +28,7 @@ top-level; the native compiler validates their contents.
 
 1. **Poly does the simple stuff. Target languages do the complex stuff.** — No feature creep
 2. **Assembly-Inspired Syntax** — Familiar to systems programmers
-3. **Zero Runtime** — Poly adds no overhead; it's just syntax sugar
+3. **No Heap by Default** — Fixed-size values are the default; heap-backed forms are explicit and are being replaced
 4. **Explicit is Better than Implicit** — All operations are clear and predictable
 5. **Passthrough Architecture** — Selected foreign blocks are emitted verbatim
 
@@ -85,6 +85,9 @@ Poly 2.0 adds target selection with `--target rust`, `--target c`,
 blocks are selected by the target, emitted at file scope, and kept
 opaque to Poly's type checker; the native target compiler validates them.
 
+Older preview notes below are historical. Current syntax uses fixed-size arrays
+by default; explicit heap-backed forms are being replaced slice by slice.
+
 ~~~poly fragment
 #c
 int double_value(int x) { return x * 2; }
@@ -105,10 +108,10 @@ them, which is useful in CI.
 ### What's New in 2.0.0-preview.24
 
 **Fixed-size arrays reach the assembly and SUBLEQ backends, and `--check` must
-name its target.** `var a Vec<i32> := [1, 2, 3]` with `a[i]` and `a[i] := v`
-now compiles for `--target asm` and `--target subleq`, so a small table no
-longer needs a foreign block; indexes are not bounds-checked, and only elements
-can be read or written, not whole arrays. A bare `poly --check file.poly` used
+name its target.** `var a := [1, 2, 3]` (or `var a [i32; 3] := [1, 2, 3]`) with
+`a[i]` and `a[i] := v` now compiles for `--target asm` and `--target subleq`, so
+a small table no longer needs a foreign block; indexes are not bounds-checked,
+and only elements can be read or written, not whole arrays. A bare `poly --check file.poly` used
 to validate the Rust backend and is now rejected — pass
 `poly --check --target rust file.poly` for the same check.
 
@@ -513,7 +516,7 @@ main() ... end fn`, which the backends emit as `fn main()` (Rust), `int main(voi
 
 | Feature | Syntax | Description |
 |---------|--------|-------------|
-| Basic output | `put expr` | Print with newline (vectors print with `{:?}` debug formatting) |
+| Basic output | `put expr` | Print with newline (arrays and vectors print with `{:?}` debug formatting) |
 | File write | `put expr to "file"` | Write/overwrite file |
 | File append | `put expr to "file" -append` | Append to file |
 | File prepend | `put expr to "file" -prepend` | Prepend to file (new content in front of existing contents) |
@@ -521,14 +524,14 @@ main() ... end fn`, which the backends emit as `fn main()` (Rust), `int main(voi
 | Warning output | `warn expr` | Print to stderr with `[WARN]` |
 | Debug output | `info expr` | Print to stderr with `[INFO]` |
 | Basic input | `var x := get` | Read from stdin |
-| Input with prompt | `var x ustring := get unicode "Prompt:"` | Display a Unicode prompt, then read |
+| Input with prompt | `var x ustring := get unicode "Prompt:"` | Display a Unicode prompt, then read (heap-backed string) |
 | Default value | `get --default unicode "value"` | Fallback on empty input |
 | Masked input | `get --mask unicode "*"` | Hide password input |
 | Timeout | `get --timeout 3000` | Timeout in milliseconds |
 | Type conversion | `get --as i32` | Parse input as a target type |
 | Delimited input | `get --until unicode ","` | Read through a delimiter |
 | File input | `var x := get from "file"` | Read from file |
-| Binary input | `var x bytes := get from "file"` | Read as bytes |
+| Binary input | `var x bytes := get from "file"` | Read as bytes (heap-backed bytes) |
 
 ### External Dependencies (Rust target)
 
@@ -567,15 +570,24 @@ end fn
 | `f32` | 4 bytes | `f32` |
 | `f64` | 8 bytes | `f64` |
 | `char` / `uchar` | 4 bytes | `char` |
-| `string` | byte-oriented | `String` |
-| `ustring` | 1-4 bytes/char | `String` / `&str` |
+| `string` | byte-oriented | `String` (heap-backed; fixed-size slice pending) |
+| `ustring` | 1-4 bytes/char | `String` / `&str` (heap-backed; fixed-size slice pending) |
 | `byte` | 1 byte | `u8` |
-| `bytes` | Variable | `Vec<u8>` |
+| `bytes` | Variable | `Vec<u8>` (heap-backed; fixed-size slice pending) |
+| `[T; N]` | N × element size | `[T; N]` (fixed-size array, default) |
 | `ptr T` | Pointer size | `*const T` |
+
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`),
+and `push`/`pop`/`clear`/`reserve` are rejected on them. Explicit `Vec<T>`,
+`Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to
+heap-backed Rust types and are being replaced by fixed-size forms. `map` and
+`filter` on a fixed array still collect into a `Vec` in the current Rust
+backend.
 
 String operations across targets: `+` concat (value and `put` position) and
 `.len()` are supported on Rust, C (emitted `poly_concat`/`strlen` helpers),
-asm (`_str_arena` bump allocator), and JS. `.to_string()` on integers is
+asm (`_str_arena` bump allocator), and JS. The Rust string lowering is still
+heap-backed (`String`, `push_str`, `format!`) pending the fixed-size slice. `.to_string()` on integers is
 supported on every target and on floats on every target except asm (which
 has no float support); string interpolation lowers to concatenation on every
 target. See `POLY_V2_SUPPORT_MATRIX.md` for the full per-target contract.
@@ -597,14 +609,15 @@ target. See `POLY_V2_SUPPORT_MATRIX.md` for the full per-target contract.
   typed parameters; `fn make_adder(n: i32): |x: i32| i32` returns a closure
   that captures locals (closures in return position automatically capture with `move` semantics)
 - **Visibility**: `pub` is accepted before any declaration but currently has no effect — all declarations are visible within the file
-- **Rust-oriented higher-order methods**: vector iterator chains are supported by the Rust backend; use `#c` helpers for C-specific collection algorithms
+- **Rust-oriented higher-order methods**: vector iterator chains are supported by the Rust backend; use `#c` helpers for C-specific collection algorithms. On a fixed array, `map` and `filter` still collect into a `Vec` (heap-backed)
 - **If/Else**: `if cond ... else ... end if`
 - **While**: `while cond ... end while`
 - **Loop**: `loop ... end loop` (infinite), `loop variable range ... end loop` (range), `loop variable in collection ... end loop`
 - **Match**: `match expr ... pattern, expr ... end match`
 - **Error handling**: `Result<T, E>` with `Ok(val)` / `Error(err)`, `try` for propagation
 - **Math functions**: `abs`, `sqrt`, `pow`, `min`, `max`
-- **Generic containers**: `Vec<T>`, `Map<K, V>`, `Set<T>`, `Box<T>`, `Rc<T>`, `Arc<T>`
+- **Fixed-size arrays**: `[T; N]` and inferred `var a := [1, 2, 3]` are the default array form; `push`/`pop`/`clear`/`reserve` are rejected
+- **Generic containers**: `Vec<T>`, `Map<K, V>`, `Set<T>`, `Box<T>`, `Rc<T>`, `Arc<T>` (all heap-backed; explicit `Vec`/`Map`/`Set` are being replaced by fixed-size forms)
 - **Unsafe**: `unsafe ... end unsafe`
 - **Mutation**: `count := count + 1`, `total := total - amount`
 - **Strings**: concatenation with `+` in value and `put` position on every
@@ -796,8 +809,8 @@ fn main()
     put apply(|x| x * 2, 21)          # 42
     var add5 := make_adder(5)
     put add5(10)                      # 15
-    var xs := [1, 2, 3, 4, 5]
-    put xs.map(|x| x * 2)             # [2, 4, 6, 8, 10] (vectors print with {:?})
+    var xs := [1, 2, 3, 4, 5]         # fixed-size array
+    put xs.map(|x| x * 2)             # [2, 4, 6, 8, 10] (map still returns a Vec; heap-backed)
     put xs.filter(|x| x mod 2 = 0)     # [2, 4]
     put xs.reduce(0, |acc, x| acc + x)  # 15
     put xs.sort_by(|a, b| a > b)      # [5, 4, 3, 2, 1]

@@ -4,6 +4,10 @@ Poly 2.0 preview keeps the compact orchestration syntax and adds explicit target
 is available as a documented C11 subset. Assembly, JavaScript, Goose, and SUBLEQ targets are also selectable with `--target
 asm`, `--target js`, `--target goose`, and `--target subleq`.
 
+Array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are rejected on them. Explicit
+`Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` remain heap-backed and are being replaced by fixed-size
+forms.
+
 ## Target Selection
 
 Use the target flag when a source file contains definitions for more than one backend:
@@ -79,5 +83,5 @@ The C backend currently supports scalar variables, primitive types, plain struct
 conditions, loops, plain stdin `get` (with an optional prompt), tuples, simple `match` patterns, non-capturing closures, and
 stdout/stderr output through `put`, `error`, `warn`, and `info`.
 
-File redirects, file input, typed input flags, vectors, capturing closures, async, and complex Poly types are rejected with
-diagnostics. Put those operations in a `#c` helper until their C representation is specified.
+File redirects, file input, typed input flags, vectors and arrays (including fixed-size `[T; N]`), capturing closures,
+async, and complex Poly types are rejected with diagnostics. Put those operations in a `#c` helper until their C representation is specified.

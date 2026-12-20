@@ -15,7 +15,7 @@ what each one rejected says more about the backend than the sieve does.
 four things that orchestration code rarely needs together:
 
 1. integer input from stdin (`get --as i32`),
-2. a growable boolean buffer (`Vec<bool>` with `.push`),
+2. a growable boolean buffer (`Vec<bool>` with `.push`; heap-backed — fixed-size arrays are now the default),
 3. index reads and writes on that buffer,
 4. early `return` from `main` on invalid input.
 
@@ -102,7 +102,7 @@ poly --target js --check Sieve.poly
 # Transpile error: JS backend does not support `get` (browser-hostile); use a #js helper for input
 ~~~
 
-What does work is a fixed-size `Vec<bool>` literal with index assignment and
+What does work is a fixed-size `[bool; 129]` array literal with index assignment and
 `not` tests. `Sieve-js.poly` puts a 129-element literal in the source, sieves to
 128, and prints the first 25 primes through `97` under `node` — so the JS target
 runs a real sieve as long as the bound and the buffer are both literals rather
@@ -163,9 +163,9 @@ poly --target subleq --check Sieve.poly
 # Transpile error: the SUBLEQ backend does not support 'get' flags
 ~~~
 
-Vectors of `int` and `bool` do work now (`var a Vec<bool> := [true, false]`
-checks clean), but they are fixed caps in the data area rather than growable
-storage, and `.push` is rejected. So the variant sieves the same way as the
+Fixed-size arrays of `int` and `bool` do work now (`var a := [true, false]` or
+`var a [bool; 2] := [true, false]` checks clean), but they are fixed caps in the
+data area rather than growable storage, and `.push` is rejected. So the variant sieves the same way as the
 others — odd numbers only, crossed off one block of `CHUNK = 1024` slots at a
 time — with one flag per odd number instead of a packed bit, because SUBLEQ has
 no bitwise operators. The few base primes below `sqrt(limit)` are retested by

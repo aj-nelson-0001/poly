@@ -1873,7 +1873,7 @@ numbers[0]                                // first item (starts at 0)
 
 **How to use it:**
 
-~~~poly
+~~~poly fragment
 fn main()
     var scores := [10, 20, 30]
     put scores

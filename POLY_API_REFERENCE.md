@@ -2,6 +2,11 @@
 
 This reference documents syntax implemented by the current compiler. Backend-specific behavior is called out explicitly.
 
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are
+rejected on them. Explicit `Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to heap-backed
+Rust types and are being replaced by fixed-size forms. `map` and `filter` on a fixed array still collect into a `Vec` in
+the current Rust backend.
+
 ## Declarations and Assignment
 
 ~~~poly
@@ -67,7 +72,7 @@ fn main()
     var fallback ustring := get --default unicode "fallback"
     var hidden ustring := get --mask unicode "*"
     var field ustring := get --until unicode ","
-    var header bytes := get from "input.bin" --bytes 8
+    var header bytes := get from "input.bin" --bytes 8   # heap-backed bytes (slice pending)
 end fn
 ~~~
 
@@ -116,7 +121,7 @@ Collection iteration:
 
 ~~~poly
 fn main()
-    var values := [10, 20, 30]
+    var values := [10, 20, 30]   # fixed-size array
     loop value in values
         put value
     end loop
@@ -127,6 +132,9 @@ fn main()
     end loop
 end fn
 ~~~
+
+`values` is a fixed-size array; `push` and `pop` are rejected on it. Use an
+explicit `Vec<i32>` for a growable vector (heap-backed).
 
 ## Foreign Blocks
 

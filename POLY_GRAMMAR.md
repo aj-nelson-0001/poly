@@ -146,6 +146,11 @@ primitive_type ::= "bool" | "char" | "uchar" | "string" | "ustring"
 function_type ::= "|" [ parameters ] "|" type
 ~~~
 
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`);
+`push`/`pop`/`clear`/`reserve` are rejected on them. Explicit `Vec<T>`,
+`Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` remain heap-backed in
+the current Rust backend and are being replaced by fixed-size forms.
+
 The Rust backend supports the broader Poly type system. The C preview intentionally supports only primitive/scalar mappings,
 C-compatible plain structs, and simple pointers/references as documented in [POLY_C_BLOCKS.md](POLY_C_BLOCKS.md).
 
@@ -171,6 +176,7 @@ expression ::= literal
              | get_expression
 literal ::= integer | float | string | unicode_string | unicode_char | boolean
 array_literal ::= "[" [ arguments ] "]"
+// Array literals default to fixed-size arrays unless declared Vec/Map/Set/bytes.
 tuple_literal ::= "(" expression "," expression { "," expression } ")"
 arguments ::= expression { "," expression }
 closure ::= "|" [ parameters ] "|" expression

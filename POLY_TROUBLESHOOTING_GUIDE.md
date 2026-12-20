@@ -4,6 +4,11 @@ This guide covers failures that can be reproduced with the current compiler.
 For the authoritative syntax, see [POLY_GRAMMAR.md](POLY_GRAMMAR.md)
 and [POLY_DOCUMENTATION_INDEX.md](POLY_DOCUMENTATION_INDEX.md).
 
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`);
+`push`/`pop`/`clear`/`reserve` are rejected on them. Explicit `Vec<T>`,
+`Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to
+heap-backed Rust types and are being replaced by fixed-size forms.
+
 ## Parse Errors
 
 ### `==` is rejected
@@ -117,14 +122,16 @@ fn main()
     var number i32 := get --as i32
     var fallback ustring := get --default unicode "fallback"
     var field ustring := get --until unicode ","
-    var bytes_value bytes := get from "data.bin" --bytes 8
+    var bytes_value bytes := get from "data.bin" --bytes 8   # heap-backed bytes (slice pending)
 end fn
 ~~~
 
 The C backend supports plain `get` — with an optional prompt — reading one line
 of stdin through an emitted runtime helper; file sources, input flags, and `with`
 clauses require a `#c` helper. The asm, JS, and Goose backends reject input
-entirely; move input into a foreign helper when targeting them.
+entirely; move input into a foreign helper when targeting them. `bytes` and
+`ustring` are still heap-backed in the current Rust backend; fixed-size slices
+are pending.
 
 If a Rust input program appears to hang, it is waiting for stdin. Provide input
 through the terminal or redirect a file at the process level. Do not rely on

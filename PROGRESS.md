@@ -3,9 +3,12 @@
 Working log of improvements made to the Poly compiler, playground, and tooling.
 Last updated: 2026-12-04.
 
+Older entries may show `Vec<T>` annotations for fixed-size arrays; current syntax
+uses `var a := [1, 2, 3]` or `var a [T; N] := ...`.
+
 ## Arrays on asm and SUBLEQ, and `--check` needs a target (2026-12-04)
 
-- **asm fixed-size arrays**: `var a Vec<i32> := [1, 2, 3]` reserves static
+- **asm fixed-size arrays**: `var a := [1, 2, 3]` reserves static
   storage and `a[i]` / `a[i] := v` lower to indexed loads and stores with a
   constant or register index. Zero-initialized literals are interned into one
   shared zero block through `intern_zero_vector` instead of being repeated per

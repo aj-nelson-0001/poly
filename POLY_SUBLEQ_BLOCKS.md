@@ -72,7 +72,7 @@ flushed after every write so prompts appear immediately.
 - `return` inside a function, including early returns
 - `put` of integer and boolean expressions, and string literals
 - `get` of an integer, with an optional prompt
-- fixed-size integer arrays: `var a Vec<i32> := [1, 2, 3]`, indexed loads in expressions, and `a[i] := v` stores
+- fixed-size integer arrays: `var a := [1, 2, 3]` or `var a [i32; 3] := [1, 2, 3]`, indexed loads in expressions, and `a[i] := v` stores
 
 Array indexes are not bounds-checked: `a[i]` addresses `base + i` cells, so an index outside the declaration silently reads or
 writes neighbouring cells. A whole array cannot be assigned, compared, or `put`; only element access is supported. Because
@@ -97,8 +97,8 @@ program that depends on 8- or 32-bit wraparound behaves like the 64-bit arithmet
 
 These constructs are rejected with a diagnostic instead of being miscompiled:
 
-- vectors, tuples, structs, enums, traits, impl blocks, modules, and type aliases (whole-array assignment, comparison,
-  and `put` are also rejected; only element access is supported)
+- explicit `Vec<T>` vectors, tuples, structs, enums, traits, impl blocks, modules, and type aliases (fixed-size arrays
+  are supported; whole-array assignment, comparison, and `put` are rejected; only element access is supported)
 - `match`, closures, `for` loops, and iterating over collections
 - string variables and string-typed parameters — print literals directly or keep text in a `#subleq` block
 - floating-point types and literals

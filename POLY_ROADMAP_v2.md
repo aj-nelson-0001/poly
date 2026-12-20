@@ -13,6 +13,10 @@ foreign language blocks (`#rust`, `#c`, `#asm`, `#js`, `#goose`, etc.).
 **Key principle:** Foreign blocks provide target-language definitions at file scope. Poly provides the orchestration and
 generated entry point. The selected native compiler validates foreign code.
 
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are
+rejected on them. Explicit `Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` remain heap-backed in the
+current Rust backend and are being replaced by fixed-size forms.
+
 **One Poly source file → one complete source file in the target language → compiled by the target compiler.**
 
 ---
@@ -242,6 +246,9 @@ about direct C++ emission, compiler selection, and runtime/type mappings before 
 3. **Type checker**: Will no longer analyze `#rust` blocks (use `cargo check` instead)
 
 ### Example migration
+
+`Vec<T>` is heap-backed; fixed-size arrays (`var data := [1, -2, 3, 4]`) are the
+default. The `#rust` block below is foreign Rust and keeps `Vec`.
 
 **Before (Poly 1.x):**
 ~~~poly fragment

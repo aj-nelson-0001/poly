@@ -8,6 +8,11 @@ targets are preview subsets with their own backend documents, [POLY_GOOSE_BLOCKS
 [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md); their summaries and rules are appended below rather than given a column in
 every row.
 
+**No-heap direction:** array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are
+rejected on them. Explicit `Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to heap-backed
+Rust types and are being replaced by fixed-size forms. `map` and `filter` on a fixed array still collect into a `Vec` in
+the current Rust backend.
+
 ## Target Summary
 
 | Area | Rust target | C target | Asm target | JS target | Notes |
@@ -27,7 +32,7 @@ every row.
 | Boolean rendering (`put`, `.to_string()`, concat) | Yes | Yes | Yes | Yes | All targets render `true`/`false` text (the C/asm 1/0 output was normalized to the Rust reference behavior). C uses `poly_bool_str`; asm uses `_print_bool`/`_bool_to_string`. |
 | Constants and `let` | Yes | Yes | Limited | Yes | C uses native `const`/local declarations. |
 | Arithmetic, comparison, logical, bitwise operators | Yes | Yes | Limited | Yes | C uses C11-compatible scalar expressions; integer `/` truncates via `Math.trunc` in JS. Integer overflow is defined on every target: default-width (`i32`) arithmetic wraps two's-complement (rust emits `wrapping_*`, JS masks with `\| 0`, C and asm wrap naturally at 32 bits), and division/modulo by `-1` is guarded in both widths (`INT_MIN / -1` is `INT_MIN`, mod is `0` — no SIGFPE). Declared-`i64` arithmetic stays exact 64-bit on rust/C/asm; JS is exact to the 2^53 double limit. Big integer literals (outside i32) are i64-class on every target. |
-| Strings and string concatenation | Yes | Yes | Yes | Yes | All targets support `+` concat in value and `put` position plus `.len()`. C materializes concat with an emitted `poly_concat` helper and `to_string()` on scalars with `poly_int_to_string`/`poly_float_to_string`; asm carves results from a static bump arena (`_str_arena`). String interpolation lowers to concatenation on every target. Asm accepts only `.len()` and integer `.to_string()` method calls; others (including float `.to_string()`) are rejected with guidance. |
+| Strings and string concatenation | Yes | Yes | Yes | Yes | All targets support `+` concat in value and `put` position plus `.len()`. C materializes concat with an emitted `poly_concat` helper and `to_string()` on scalars with `poly_int_to_string`/`poly_float_to_string`; asm carves results from a static bump arena (`_str_arena`). String interpolation lowers to concatenation on every target. Asm accepts only `.len()` and integer `.to_string()` method calls; others (including float `.to_string()`) are rejected with guidance. The Rust string lowering is still heap-backed (`String`, `push_str`, `format!`) pending the fixed-size slice. |
 | `put`, `error`, `warn`, `info` |Yes | Yes | Limited | Yes | C supports scalar output and diagnostics; JS maps the diagnostics to `console` streams. |
 | File output redirects | Yes | No | No | No | C must call a `#c` helper. |
 | `get`, stdin, file input | Yes | Limited | No | No | C supports plain `get` (with optional prompt) via an emitted runtime helper; file input and input flags need a `#c` helper. JS rejects all stdin input as browser-hostile. |
@@ -37,7 +42,7 @@ every row.
 | Infinite loops | Yes | Yes | Limited | Yes | |
 | Inclusive numeric loops | Yes | Yes | Limited | Yes | C currently supports one numeric range per loop. `step` is supported everywhere: literal steps fix the direction at compile time, and variable steps dispatch on the step's runtime sign (a zero step terminates) — identical iteration semantics on every target. |
 | Multi-range loops | Yes | No | No | No | C and JS reject multiple range parts. |
-| Collection loops | Yes | Limited | Limited | Yes | C only supports a shallow C-array form. Asm supports `for x in <vector>` and `for x in <string>`. JS lowers both `for x in` and `loop x in` to `for...of`. |
+| Collection loops | Yes | No | No | Yes | C and asm require a numeric range loop. JS lowers `loop x in` to `for...of`. Goose supports collection loops over fixed-size arrays and strings. |
 | `break`/`continue` | Yes | Yes | Limited | Yes | |
 | Simple Poly functions | Yes | Yes | Limited | Yes | C functions cannot be async or generic. |
 | Structs | Yes | Plain only | Yes | Plain only | C rejects methods and generics; struct literals lower to C99 compound literals. Asm supports program-scope structs: field access, struct-literal variables, struct parameters (passed by reference), and struct-returning functions. JS supports plain structs as factory-style constructor functions; methods and generics are rejected. |
@@ -49,7 +54,7 @@ every row.
 | `match` statements |Yes | Limited | No | Yes | C lowers literal, wildcard, range, and identifier arms to an if/else-if chain; structured patterns and guards are rejected. JS lowers literal, wildcard, and unit-enum arms to `switch`. |
 | `match` expressions (value position) | Yes | Limited | Limited | Limited | Every target supports literal and wildcard arms in initializers and other value positions. C lowers to a ternary chain (also range and unit-enum patterns; qualified `Enum::Variant` patterns only — the C subset cannot resolve bare variant names) and aborts on an unmatched scrutinee, mirroring the Rust target's panic. JS lowers to an IIFE `switch` (unit-enum patterns subject to the JS enum row) and throws on an unmatched scrutinee. Asm treats the last arm as always-matching. Block arms and guards are rejected in value position on C/JS/asm. |
 | `Option`/`Result` | Yes | No | No | No | |
-| Vectors | Yes | No | Limited | Limited | Asm vectors are static descriptor-backed data; `push`/`pop`/`len` switch to a growable in-place runtime (static bump arena). Asm also accepts fixed-size array declarations (`var a Vec<i32> := [1, 2, 3]`) with indexed loads and `a[i] := v` stores. JS supports array literals and iteration. |
+| Vectors and arrays | Yes | No | Limited | Limited | Array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are rejected on them. Explicit `Vec<T>` is heap-backed. Asm supports fixed-size array declarations (`var a := [1, 2, 3]` or `var a [i32; 3] := [1, 2, 3]`) with indexed loads and `a[i] := v` stores; growable vectors use a static bump arena. JS supports array literals and iteration. |
 | Async/await and task spawning | Yes | No | No | No | Rust uses Tokio where required. |
 | SQLite `db_execute` | Yes | No | No | No | Generated Rust projects add `rusqlite` automatically. |
 | Network helpers | Yes | No | No | No | Rust helpers use Tokio TCP. |
@@ -62,8 +67,10 @@ without a cross-language runtime representation are marked, and everything else 
 
 The Goose backend (`--target goose`) is the fifth target: it lowers Poly orchestration to Goose source that passes `goose
 check` and runs under `goose run`, with `#goose ... #endgoose` blocks copied verbatim at file scope and `extern goose fn ...`
-declarations checked by Poly but never emitted. Its surface follows the JS column plus vector literals and mutators; a compact
-row-by-row scope, the type mapping, the rejection list, and the toolchain fallback behavior are maintained in
+declarations checked by Poly but never emitted. Its surface follows the JS column plus vector literals and mutators; explicit
+`Vec<T>` is heap-backed in the Rust target, while fixed-size arrays are the
+default. A compact row-by-row scope, the type mapping, the rejection list, and
+the toolchain fallback behavior are maintained in
 [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) against the implementation in `compiler/crates/poly-goose-codegen/src/lib.rs`.
 Like the columns above, every rejection names the limitation and the matching `#goose` escape hatch, so nothing lowers to a
 placeholder silently.
@@ -73,7 +80,7 @@ placeholder silently.
 The SUBLEQ backend (`--target subleq`) is the sixth target: it lowers a scalar, loop-friendly Poly subset to SUBLEQ assembly,
 assembles it to 64-bit cell image, and runs it in a VM embedded in the compiler, so it needs no external toolchain.
 `#subleq ... #endsubleq` blocks are appended verbatim after the generated halt. Fixed-size integer arrays are supported
-(`var a Vec<i32> := [1, 2, 3]`, indexed loads, `a[i] := v` stores) by patching the operand word of a load or store
+(`var a := [1, 2, 3]` or `var a [i32; 3] := [1, 2, 3]`, indexed loads, `a[i] := v` stores) by patching the operand word of a load or store
 instruction, since SUBLEQ has no indirect addressing; indexes are not bounds-checked. There is no general-purpose type
 mapping: every integer annotation collapses to one 64-bit cell. The full supported surface, type mapping, rejection list, and
 diagnostic behavior are maintained in [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) against the implementation in

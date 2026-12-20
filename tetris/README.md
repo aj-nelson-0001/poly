@@ -113,7 +113,8 @@ Other constraints encoded here that future edits should respect:
 - Equality compares are strictly typed: cast explicitly (`x as i64`, `16 as i64`)
   instead of mixing i32/i64/u64.
 - The framebuffer is a fresh `Vec<i32>` per frame (`make_fb`), converted to
-  `Vec<u32>` only inside `win_present`.
+  `Vec<u32>` only inside `win_present`. These are heap-backed; the fixed-size
+  slice is pending.
 
 ## Status (2026-09-22, compiler v2.0.0-preview.17)
 

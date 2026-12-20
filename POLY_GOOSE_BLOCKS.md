@@ -55,7 +55,7 @@ The Goose backend currently supports:
 - calls to functions defined in `#goose` blocks through `extern goose fn ...`
 - `put` output lowered to `print(...)`, with string concatenation lowered to the generic `str(...)`
 - `.to_string()` lowered to `str(...)`, `.len` lowered to the `.len` member, and `.push` lowered to `.push`
-- vector literals and mutators (`Vec<T>` lowers to a growable slice)
+- vector literals and mutators (`Vec<T>` lowers to a growable slice; heap-backed in the Rust target, while `[T; N]` is the fixed-size form)
 - array literals, indexing, `Option` values, and `as` casts lowered to the unchecked `as!` cast
 - integer `^`, lowered to an emitted `__poly_pow` helper, and `mod`, lowered to an emitted `__poly_mod_trunc` helper (delegating to `std.rem` via a file-level `import std;`: Goose's native `%` is Euclidean — result in `[0, |b|)` — while the frozen rust/c/asm/js row demands the truncated sign-of-dividend remainder, and `std.rem` is the documented truncated partner of `/`). Both helpers take untyped parameters so the real Goose compiler specializes them per operand width and signedness,
   both matching the shared arithmetic contract of the other backends
@@ -70,13 +70,15 @@ miscompiled.
 |---|---|
 | `bool` | `bool` |
 | integer and float scalars (`i32`, `u8`, `f64`, ...) | passed through unchanged |
-| `string`/`ustring`/`bytes` | `u8[>..]` |
-| `Vec<T>` | `T[>..]` |
-| `[T; N]` | `T[N]` (literal length required) |
+| `string`/`ustring`/`bytes` | `u8[>..]` (heap-backed in Rust; slice pending) |
+| `Vec<T>` | `T[>..]` (heap-backed in Rust) |
+| `[T; N]` | `T[N]` (fixed-size, default; literal length required) |
 | `Option<T>` | `T?` |
 | struct names | passed through unchanged |
 
-Poly strings are UTF-8 bytes, so they lower to a byte slice; other arrays keep their element type and slice spelling. The
+Array literals default to fixed-size arrays (`[T; N]`); explicit `Vec<T>` is
+heap-backed in the Rust target. Poly strings are UTF-8 bytes, so they lower to a
+byte slice; other arrays keep their element type and slice spelling. The
 mapping is intentionally shallow. Poly does not add bounds checking, allocation, or Unicode normalization to Goose values.
 
 ## Unsupported Features

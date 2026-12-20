@@ -510,7 +510,7 @@ Iterate over collections and with indices:
 ~~~poly
 fn main()
     # `loop x in collection` yields each element in order
-    var fruits Vec<ustring> := [unicode "apple", unicode "banana", unicode "cherry"]
+    var fruits := [unicode "apple", unicode "banana", unicode "cherry"]   # fixed-size array
     loop fruit in fruits
         put fruit
     end loop
@@ -522,6 +522,10 @@ fn main()
 end fn
 ~~~
 
+`fruits` is a fixed-size array; `push` and `pop` are rejected on it. `ustring` is
+still heap-backed in the current Rust backend; the fixed-size string slice is
+pending.
+
 ### Practical Example
 
 ~~~poly
@@ -529,7 +533,7 @@ fn main()
     # Multiplication table: outer loop picks the row, inner loop the column
     put "Multiplication Table (1..5)"
     loop i 1..5
-        var row ustring := ""       # Build each row as one string
+        var row ustring := ""       # Build each row as one string (heap-backed; slice pending)
         loop j 1..5
             row := row + (i * j).to_string().pad_left(4)   # Align cells to 4 chars
         end loop

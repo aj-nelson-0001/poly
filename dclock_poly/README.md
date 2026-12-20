@@ -52,7 +52,8 @@ regenerate, re-add `chrono = "0.4"` and `minifb = "0.23"` under
   written `loop i 0..n - 1`.
 - Poly's checker requires exact types, and integer literals/consts are
   `i32`, so pixel buffers are `Vec<i32>`; `window_present` converts them
-  to the `Vec<u32>` minifb expects.
+  to the `Vec<u32>` minifb expects. These are heap-backed; the fixed-size
+  slice is pending.
 - Poly struct values move, and elements cannot be copied out of a
   `Vec<struct>` by index, so `draw_time` reads `digit_buffers[d].buffer[...]`
   inline instead of cloning a `DigitBuffer` out of the vector.

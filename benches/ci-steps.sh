@@ -5,7 +5,7 @@
 # instruction per iteration and still fit inside its 500 ms ceiling on a fast
 # runner. This gate reads the instruction count the embedded VM actually
 # executes (the CLI's --steps flag) for the fixed 10k program and fails when it
-# grows past the recorded 190,417 (19 per iteration plus the prologue).
+# grows past the recorded 70,378 (7 per iteration plus the prologue).
 #
 # The count is a snapshot, not an estimate: an intentional codegen change that
 # moves it should update STEPS_LIMIT here and the table in benches/README.md.
@@ -15,11 +15,11 @@
 #
 # Environment:
 #   POLY          path to the poly binary (default: compiler/target/debug/poly)
-#   STEPS_LIMIT   ceiling for the 10k program (default: 190417)
+#   STEPS_LIMIT   ceiling for the 10k program (default: 70378)
 set -uo pipefail
 
 poly=${POLY:-compiler/target/debug/poly}
-limit=${STEPS_LIMIT:-190417}
+limit=${STEPS_LIMIT:-70378}
 
 case $poly in
 /*) ;;
@@ -64,7 +64,7 @@ per_iteration=$(awk -v s="$steps" -v n="$iterations" 'BEGIN { printf "%.1f", s /
 if [ "$steps" -gt "$limit" ]; then
     printf 'FAIL   10k subleq  %s steps (limit %s, %s per iteration)\n' \
         "$steps" "$limit" "$per_iteration"
-    printf '\nthe SUBLEQ loop body grew; see benches/README.md for the 19-step breakdown\n' >&2
+    printf '\nthe SUBLEQ loop body grew; see benches/README.md for the 7-step breakdown\n' >&2
     exit 1
 fi
 printf 'ok     10k subleq  %s steps (limit %s, %s per iteration)\n' \

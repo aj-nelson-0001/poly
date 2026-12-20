@@ -129,16 +129,16 @@ counts what the VM actually executes instead. It runs the 10k program once with
 
 ~~~bash
 POLY=./compiler/target/release/poly benches/ci-steps.sh
-# ok     10k subleq  190417 steps (limit 190417, 19.0 per iteration)
+# ok     10k subleq  70378 steps (limit 70378, 7.0 per iteration)
 
 STEPS_LIMIT=1 POLY=./compiler/target/release/poly benches/ci-steps.sh
-# FAIL   10k subleq  190417 steps (limit 1, 19.0 per iteration)
+# FAIL   10k subleq  70378 steps (limit 1, 7.0 per iteration)
 ~~~
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `POLY` | `compiler/target/debug/poly` | path to the poly binary |
-| `STEPS_LIMIT` | 190417 | ceiling for the 10k program |
+| `STEPS_LIMIT` | 70378 | ceiling for the 10k program |
 
 Why a ceiling and not an equality: the count is a snapshot of codegen quality.
 Making the loop smaller is an improvement and should pass; only growth is a
@@ -159,57 +159,84 @@ The CLI's `-o` path transpiles, assembles and then interprets, so the total is
 linear in the iteration count:
 
 ~~~
-time(n) = fixed + iterations x 19 x cost(instruction)
+time(n) = fixed + iterations x 7 x cost(instruction)
 ~~~
 
-The table below is the profile measured *before* the VM loop was tightened and
-is what motivated that change; [Cheaper dispatch](#cheaper-dispatch) reports the
-same 1M case after it. The 19 is not an estimate: `subleq run` prints the
+The table below is the current profile, after [Smaller loop body](#smaller-loop-body)
+cut the loop from 19 instructions to 7 and [Cheaper dispatch](#cheaper-dispatch)
+tightened the VM loop. The 7 is not an estimate: `subleq run` prints the
 executed step count (the CLI exposes the same number as `--steps`), and the
-deltas between bounds are exact multiples of it. 1k -> 10k is 171,020 steps
-over 9,000 iterations and 10k -> 100k is 1,710,020 over 90,000, both 19.0
+deltas between bounds are exact multiples of it. 1k -> 10k is 63,016 steps
+over 9,000 iterations and 10k -> 100k is 630,016 over 90,000, both 7.0
 instructions per iteration; only the prologue, the final iteration's exit
 branch and the decimal printer vary with the bound.
 
-Each bound was timed with `hyperfine --warmup 2 --runs 10` against both CLI
+Each bound was timed best-of-7 with a shell nanosecond timer against both CLI
 builds (`compiler/target/release/poly` and the debug binary `run_benchmark.sh`
 defaults to):
 
 | bound | iterations | executed steps | release CLI | debug CLI |
 | --- | --- | --- | --- | --- |
-| 1k | 1,001 | 19,397 | 7.0 ms | 25.4 ms |
-| 10k | 10,001 | 190,417 | 9.0 ms | 55.0 ms |
-| 100k | 100,001 | 1,900,437 | 24.3 ms | 361 ms |
-| 1M | 1,000,001 | 19,000,457 | 165 ms | 3.39 s |
+| 1k | 1,001 | 7,362 | 5.9 ms | 12.2 ms |
+| 10k | 10,001 | 70,378 | 6.3 ms | 16.2 ms |
+| 100k | 100,001 | 700,394 | 8.9 ms | 52.3 ms |
+| 1M | 1,000,001 | 7,000,410 | 34.1 ms | 385 ms |
 
-Marginal cost per iteration is flat across three orders of magnitude: 157 ns
-between 100k and 1M and 175 ns between 1k and 100k on the release build, 3.37
-and 3.39 us on the debug build. The interpreter has no superlinear behaviour,
+Marginal cost per iteration is flat across three orders of magnitude: 28 ns
+between 100k and 1M and 31 ns between 1k and 100k on the release build, 370 ns
+and 406 ns on the debug build. The interpreter has no superlinear behaviour,
 so a bigger bound only buys more iterations, never more work per iteration.
 
-That leaves the 3.4 s debug run -- the number `history.tsv` records, since the
+That leaves the 385 ms debug run -- the number `history.tsv` records, since the
 harness defaults to the debug CLI -- as two parts:
 
 | Part | Time | Share |
 | --- | --- | --- |
-| startup, transpile, assemble (fixed) | ~23 ms | 0.7% |
-| interpreting 19,000,457 instructions | ~3.37 s | 99.3% |
+| startup, transpile, assemble (fixed) | ~13 ms | 3% |
+| interpreting 7,000,410 instructions | ~372 ms | 97% |
 
-which is ~177 ns per executed instruction on the debug build and ~8.3 ns on the
-release build -- the whole 21x gap is the build, not the program. Inside one
-iteration the 19 instructions split like this:
+which is ~53 ns per executed instruction on the debug build and ~4 ns on the
+release build -- the gap is mostly the build, not the program. Inside one
+iteration the 7 instructions split like this:
 
-| Role | Instructions | Share | Time in the 3.39 s debug run |
+| Role | Instructions | Share | Time in the 385 ms debug run |
 | --- | --- | --- | --- |
-| loop condition: build `bound - i`, branch | 6 | 32% | ~1.06 s |
-| `total := total + i` | 11 | 58% | ~1.95 s |
-| increment `i`, jump back | 2 | 11% | ~0.35 s |
+| loop condition: branch on remaining count | 1 | 14% | ~53 ms |
+| `total := total + i` (clear temp, temp -= i, total -= temp) | 3 | 43% | ~159 ms |
+| increment `i`, decrement remaining, jump back | 3 | 43% | ~159 ms |
 
-So 42% of the time is loop bookkeeping and 58% is the add itself: SUBleq has no
-add, so the addition is done as two negations plus a subtract across scratch
-cells, and every one of those is a full interpreter dispatch. Speeding this up
-means making each dispatch cheaper (a tighter VM loop), not changing how many
-there are.
+So 57% of the time is loop bookkeeping and update and 43% is the add itself:
+SUBLEQ has no add, so the in-place add still needs a cleared temporary and
+two subtracts, each a full interpreter dispatch. [Cheaper dispatch](#cheaper-dispatch)
+below made each dispatch cheaper; the codegen change in
+[Smaller loop body](#smaller-loop-body) made the loop body smaller.
+
+## Smaller loop body
+
+The SUBleq code generator (`poly-subleq-codegen/src/generator.rs`) was changed
+to reduce the executed instruction count without changing program behaviour:
+
+- `x := x + e` and `x := x - e` where `e` is side-effect free (no function
+  calls) update `x` in place with one temporary instead of copying it out and
+  back; `x := x - x` still yields 0.
+- `add` uses one temporary (5 instructions instead of 7), and `copy` from
+  constant zero is a single clear; add/subtract helpers skip zero operands.
+- Numeric `loop` ranges count remaining iterations down in one cell: one
+  branch at the head and one update per pass (clear, add, subtract). If the
+  body assigns to the loop variable, codegen falls back to re-evaluating the
+  bound each pass, so mutation still steers the loop.
+
+Measured with the release CLI on this machine:
+
+| case | before | after |
+| --- | --- | --- |
+| 10k `subleq_small.poly` | 190,417 steps | 70,378 steps (7.0 per iteration) |
+| 1M `subleq_small.poly` | 19,000,457 steps | 7,000,410 steps |
+| sieve `count=1000` | 14,584,670 steps | 14,407,539 steps |
+
+The sieve program prints the same 1,000 primes before and after; its step count
+moves little because it spends most steps in `while` conditions, array indexing
+and multiply/divide helpers, which this change does not shrink.
 
 ## Cheaper dispatch
 
@@ -228,11 +255,12 @@ machine load affects the two equally:
 | release | 164.5 ms +- 3.8 | 153.6 ms +- 9.0 | 1.07x |
 | debug | 3.407 s +- 0.029 | 2.085 s +- 0.028 | 1.63x |
 
-The emitted program is unchanged -- `--emit-subleq` hashes still match -- and
-the 1M run still executes exactly 19,000,457 instructions, so the gain is purely
-per-dispatch cost: ~8.7 -> ~8.1 ns in release and ~179 -> ~110 ns in debug. The
-release VM was already check-light, hence ~7%; the debug loop is where each
-bounds check and index is real work, hence 39%.
+The VM change left the emitted program unchanged -- the hashes matched -- and
+at that commit the 1M run still executed exactly 19,000,457 instructions, so
+the gain was purely per-dispatch cost: ~8.7 -> ~8.1 ns in release and
+~179 -> ~110 ns in debug. The release VM was already check-light, hence ~7%;
+the debug loop is where each bounds check and index is real work, hence 39%.
+The later codegen change above reduced the 1M count to 7,000,410.
 
 ~~~bash
 git worktree add --detach /tmp/poly-base 51b6aa9
@@ -252,5 +280,5 @@ done
 hyperfine -N --warmup 2 --runs 10 \
     './compiler/target/release/poly --target subleq /tmp/s1000000.poly -o /tmp/x.subleq'
 ../subleq/target/release/subleq run /tmp/s1000000.subleq --limit 3000000000
-# halted after 19000457 steps (on stderr)
+# halted after 7000410 steps (on stderr)
 ~~~

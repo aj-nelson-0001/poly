@@ -212,7 +212,7 @@ jobs:
 
       - name: Gate the SUBleq instruction count
         # Wall-clock headroom can hide a fatter loop body, so count what the VM
-        # actually executes: the 10k case is 190,417 instructions (19 per
+        # actually executes: the 10k case is 70,378 instructions (7 per
         # iteration plus the prologue). One extra instruction per iteration
         # fails even if the run stays well inside the smoke ceiling above.
         if: runner.os == 'Linux'

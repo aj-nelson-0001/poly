@@ -87,6 +87,10 @@ struct Binding {
 struct LoopContext {
     break_label: String,
     continue_label: String,
+    /// Cell of the loop counter, for range loops only.
+    counter: Option<String>,
+    /// Set when a statement in the loop body assigns to the counter.
+    mutated: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -305,8 +309,16 @@ impl Generator {
     // Cell helpers
     // ------------------------------------------------------------------
 
+    fn is_zero_const(&self, cell: &str) -> bool {
+        self.consts.get(&0).map(|zero| zero == cell).unwrap_or(false)
+    }
+
     fn copy(&mut self, dst: &str, src: &str) {
         if dst == src {
+            return;
+        }
+        if self.is_zero_const(src) {
+            self.clear(dst);
             return;
         }
         self.clear(dst);
@@ -329,9 +341,18 @@ impl Generator {
 
     /// `dst = left + right`; `dst` must be fresh.
     fn add(&mut self, dst: &str, left: &str, right: &str) {
-        self.copy(dst, left);
+        if self.is_zero_const(left) {
+            self.copy(dst, right);
+            return;
+        }
+        if self.is_zero_const(right) {
+            self.copy(dst, left);
+            return;
+        }
+        self.clear(dst);
         let temp = self.fresh_cell();
         self.clear(&temp);
+        self.emit2(left, &temp);
         self.emit2(right, &temp);
         self.emit2(&temp, dst);
     }
@@ -339,16 +360,24 @@ impl Generator {
     /// `dst = left - right`; `dst` must be fresh.
     fn sub(&mut self, dst: &str, left: &str, right: &str) {
         self.copy(dst, left);
-        self.emit2(right, dst);
+        if !self.is_zero_const(right) {
+            self.emit2(right, dst);
+        }
     }
 
     /// `cell -= value`.
     fn sub_into(&mut self, cell: &str, value: &str) {
+        if self.is_zero_const(value) {
+            return;
+        }
         self.emit2(value, cell);
     }
 
     /// `cell += value`.
     fn add_into(&mut self, cell: &str, value: &str) {
+        if self.is_zero_const(value) {
+            return;
+        }
         let temp = self.fresh_cell();
         self.clear(&temp);
         self.emit2(value, &temp);
@@ -1283,6 +1312,35 @@ impl Generator {
                         "cannot assign a whole array to '{name}'; assign '{name}[i]' instead"
                     ));
                 }
+                for context in self.loops.iter_mut().rev() {
+                    if context.counter.as_deref() == Some(binding.cell.as_str()) {
+                        context.mutated = true;
+                        break;
+                    }
+                }
+                if binding.ty == Ty::Int {
+                    if let Expression::BinaryOp { op, left, right } = value {
+                        if is_side_effect_free(right) && self.refers_to_cell(left, &binding.cell) {
+                            match op {
+                                BinaryOp::Add => {
+                                    let right = self
+                                        .expr(right)?
+                                        .into_int(&format!("value assigned to '{name}'"))?;
+                                    self.add_into(&binding.cell, &right);
+                                    return Ok(());
+                                }
+                                BinaryOp::Sub => {
+                                    let right = self
+                                        .expr(right)?
+                                        .into_int(&format!("value assigned to '{name}'"))?;
+                                    self.sub_into(&binding.cell, &right);
+                                    return Ok(());
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 let (source, _) = self
                     .expr(value)?
                     .into_cell(&format!("value assigned to '{name}'"))?;
@@ -1458,6 +1516,8 @@ impl Generator {
         self.loops.push(LoopContext {
             break_label: end.clone(),
             continue_label: start.clone(),
+            counter: None,
+            mutated: false,
         });
         self.block(body)?;
         self.loops.pop();
@@ -1473,12 +1533,26 @@ impl Generator {
         self.loops.push(LoopContext {
             break_label: end.clone(),
             continue_label: start.clone(),
+            counter: None,
+            mutated: false,
         });
         self.block(body)?;
         self.loops.pop();
         self.jump(&start);
         self.mark(&end);
         Ok(())
+    }
+
+    /// True when `expr` names `cell` directly (parentheses are transparent).
+    fn refers_to_cell(&self, expr: &Expression, cell: &str) -> bool {
+        match expr {
+            Expression::Parenthesized(inner) => self.refers_to_cell(inner, cell),
+            Expression::Identifier(name) => self
+                .lookup(name)
+                .map(|binding| binding.len.is_none() && binding.cell == cell)
+                .unwrap_or(false),
+            _ => false,
+        }
     }
 
     fn loop_range_statement(
@@ -1516,10 +1590,98 @@ impl Generator {
             return Err("the step of a numeric loop must not be zero".to_string());
         }
 
+        // Snapshot before emitting the loop header so a body that assigns to
+        // the loop variable can fall back to recomputing the bound each pass.
+        let snapshot = (
+            self.code.clone(),
+            self.data.clone(),
+            self.next_cell,
+            self.next_label,
+            self.next_const,
+            self.consts.clone(),
+        );
+
         let counter = self.fresh_cell();
         self.copy(&counter, &start_cell);
+
+        // `remaining` counts distance to the loop exit in the direction of
+        // travel. A positive value means another iteration is due, so the
+        // loop head needs one branch instead of a compare plus two branches.
+        let remaining = self.fresh_cell();
+        if step_value > 0 {
+            self.sub(&remaining, &end_cell, &start_cell);
+        } else {
+            self.sub(&remaining, &start_cell, &end_cell);
+        }
+        if *inclusive {
+            self.add_const(&remaining, 1);
+        }
+
+        self.push_scope();
+        self.bind(variable, counter.clone(), Ty::Int);
+
+        let start_label = self.new_label("range");
+        let continue_label = self.new_label("range_next");
+        let end_label = self.new_label("range_end");
+        self.mark(&start_label);
+        self.branch_le(&remaining, &end_label);
+
+        self.loops.push(LoopContext {
+            break_label: end_label.clone(),
+            continue_label: continue_label.clone(),
+            counter: Some(counter.clone()),
+            mutated: false,
+        });
+        let body_result = self.block(body);
+        let context = self.loops.pop();
+        self.pop_scope();
+        body_result?;
+        let mutated = context.map(|context| context.mutated).unwrap_or(false);
+        if mutated {
+            self.code = snapshot.0;
+            self.data = snapshot.1;
+            self.next_cell = snapshot.2;
+            self.next_label = snapshot.3;
+            self.next_const = snapshot.4;
+            self.consts = snapshot.5;
+            return self.loop_range_statement_fallback(
+                variable,
+                &start_cell,
+                &end_cell,
+                step_value,
+                *inclusive,
+                body,
+            );
+        }
+
+        self.mark(&continue_label);
+        self.add_const(&counter, step_value);
+        let remaining_step = if step_value > 0 {
+            step_value.wrapping_neg()
+        } else {
+            step_value
+        };
+        self.add_const(&remaining, remaining_step);
+        self.jump(&start_label);
+        self.mark(&end_label);
+        Ok(())
+    }
+
+    /// Range loop that re-evaluates the bound each pass. Used when the body
+    /// assigns to the loop variable, so mutating it still steers the loop.
+    fn loop_range_statement_fallback(
+        &mut self,
+        variable: &str,
+        start_cell: &str,
+        end_cell: &str,
+        step_value: i64,
+        inclusive: bool,
+        body: &Block,
+    ) -> Result<(), String> {
+        let counter = self.fresh_cell();
+        self.copy(&counter, start_cell);
         let limit = self.fresh_cell();
-        self.copy(&limit, &end_cell);
+        self.copy(&limit, end_cell);
 
         self.push_scope();
         self.bind(variable, counter.clone(), Ty::Int);
@@ -1532,12 +1694,12 @@ impl Generator {
         let diff = self.fresh_cell();
         self.sub(&diff, &counter, &limit);
         if step_value > 0 {
-            if *inclusive {
+            if inclusive {
                 self.branch_gt(&diff, &end_label);
             } else {
                 self.branch_ge(&diff, &end_label);
             }
-        } else if *inclusive {
+        } else if inclusive {
             self.branch_lt(&diff, &end_label);
         } else {
             self.branch_le(&diff, &end_label);
@@ -1546,6 +1708,8 @@ impl Generator {
         self.loops.push(LoopContext {
             break_label: end_label.clone(),
             continue_label: continue_label.clone(),
+            counter: Some(counter.clone()),
+            mutated: false,
         });
         self.block(body)?;
         self.loops.pop();
@@ -1612,6 +1776,24 @@ fn is_entry_main(function: &FunctionDecl) -> bool {
         && function.return_type.is_none()
         && !function.is_async
         && function.generics.is_empty()
+}
+
+/// True when evaluating `expr` cannot call a function or change a variable.
+/// Array reads are allowed; the operand rewrite they do does not touch scalar
+/// variables, and reads itself has no side effect.
+fn is_side_effect_free(expr: &Expression) -> bool {
+    match expr {
+        Expression::IntLiteral(_) | Expression::BoolLiteral(_) | Expression::Identifier(_) => true,
+        Expression::Parenthesized(inner) => is_side_effect_free(inner),
+        Expression::UnaryOp { expr, .. } => is_side_effect_free(expr),
+        Expression::BinaryOp { left, right, .. } => {
+            is_side_effect_free(left) && is_side_effect_free(right)
+        }
+        Expression::Index { object, index } => {
+            is_side_effect_free(object) && is_side_effect_free(index)
+        }
+        _ => false,
+    }
 }
 
 fn literal_step(expr: &Expression) -> Option<i64> {

@@ -129,16 +129,16 @@ counts what the VM actually executes instead. It runs the 10k program once with
 
 ~~~bash
 POLY=./compiler/target/release/poly benches/ci-steps.sh
-# ok     10k subleq  70378 steps (limit 70378, 7.0 per iteration)
+# ok     10k subleq  70277 steps (limit 70277, 7.0 per iteration)
 
 STEPS_LIMIT=1 POLY=./compiler/target/release/poly benches/ci-steps.sh
-# FAIL   10k subleq  70378 steps (limit 1, 7.0 per iteration)
+# FAIL   10k subleq  70277 steps (limit 1, 7.0 per iteration)
 ~~~
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `POLY` | `compiler/target/debug/poly` | path to the poly binary |
-| `STEPS_LIMIT` | 70378 | ceiling for the 10k program |
+| `STEPS_LIMIT` | 70277 | ceiling for the 10k program |
 
 Why a ceiling and not an equality: the count is a snapshot of codegen quality.
 Making the loop smaller is an improvement and should pass; only growth is a
@@ -171,39 +171,44 @@ over 9,000 iterations and 10k -> 100k is 630,016 over 90,000, both 7.0
 instructions per iteration; only the prologue, the final iteration's exit
 branch and the decimal printer vary with the bound.
 
-Each bound was timed best-of-7 with a shell nanosecond timer against both CLI
-builds (`compiler/target/release/poly` and the debug binary `run_benchmark.sh`
-defaults to):
+Each bound was timed with `hyperfine -N --warmup 1 --runs 5` (mean) against
+both CLI builds (`compiler/target/release/poly` and the debug binary
+`run_benchmark.sh` defaults to):
 
 | bound | iterations | executed steps | release CLI | debug CLI |
 | --- | --- | --- | --- | --- |
-| 1k | 1,001 | 7,362 | 5.9 ms | 12.2 ms |
-| 10k | 10,001 | 70,378 | 6.3 ms | 16.2 ms |
-| 100k | 100,001 | 700,394 | 8.9 ms | 52.3 ms |
-| 1M | 1,000,001 | 7,000,410 | 34.1 ms | 385 ms |
+| 1k | 1,001 | 7,261 | 3.8 ms | 11.1 ms |
+| 10k | 10,001 | 70,277 | 4.4 ms | 13.4 ms |
+| 100k | 100,001 | 700,293 | 7.5 ms | 37.1 ms |
+| 1M | 1,000,001 | 7,000,309 | 32.9 ms | 255.6 ms |
 
-Marginal cost per iteration is flat across three orders of magnitude: 28 ns
-between 100k and 1M and 31 ns between 1k and 100k on the release build, 370 ns
-and 406 ns on the debug build. The interpreter has no superlinear behaviour,
-so a bigger bound only buys more iterations, never more work per iteration.
+Marginal cost per iteration is flat across three orders of magnitude: about
+28 ns between 100k and 1M and 37 ns between 1k and 100k on the release build,
+about 243 ns and 263 ns on the debug build. The interpreter has no superlinear
+behaviour, so a bigger bound only buys more iterations, never more work per
+iteration.
 
-That leaves the 385 ms debug run -- the number `history.tsv` records, since the
-harness defaults to the debug CLI -- as two parts:
+That leaves the 256 ms debug run -- the number `history.tsv` records, since the
+harness defaults to the debug CLI. Its own `--timing` line for this run reports
+transpile 1.4 ms, assemble 5.4 ms and interpret 228.3 ms; the remaining ~20 ms
+of the hyperfine mean is process startup and writing the output file:
 
 | Part | Time | Share |
 | --- | --- | --- |
-| startup, transpile, assemble (fixed) | ~13 ms | 3% |
-| interpreting 7,000,410 instructions | ~372 ms | 97% |
+| transpile + assemble | 6.8 ms | 3% |
+| interpreting 7,000,309 instructions | 228.3 ms | 89% |
+| process startup, output, wall overhead | ~20 ms | 8% |
 
-which is ~53 ns per executed instruction on the debug build and ~4 ns on the
-release build -- the gap is mostly the build, not the program. Inside one
-iteration the 7 instructions split like this:
+which is ~33 ns per executed instruction on the debug build and ~4.0 ns on the
+release build (`--timing` reports interpret 28.3 ms; 32.9 ms wall) -- the gap
+is mostly the build, not the program. Inside one iteration the 7 instructions
+split like this:
 
-| Role | Instructions | Share | Time in the 385 ms debug run |
+| Role | Instructions | Share | Time in the 228 ms debug interpret |
 | --- | --- | --- | --- |
-| loop condition: branch on remaining count | 1 | 14% | ~53 ms |
-| `total := total + i` (clear temp, temp -= i, total -= temp) | 3 | 43% | ~159 ms |
-| increment `i`, decrement remaining, jump back | 3 | 43% | ~159 ms |
+| loop condition: branch on remaining count | 1 | 14% | ~32 ms |
+| `total := total + i` (clear temp, temp -= i, total -= temp) | 3 | 43% | ~98 ms |
+| increment `i`, decrement remaining, jump back | 3 | 43% | ~98 ms |
 
 So 57% of the time is loop bookkeeping and update and 43% is the add itself:
 SUBLEQ has no add, so the in-place add still needs a cleared temporary and
@@ -228,15 +233,42 @@ to reduce the executed instruction count without changing program behaviour:
 
 Measured with the release CLI on this machine:
 
-| case | before | after |
+| case | before | current |
 | --- | --- | --- |
-| 10k `subleq_small.poly` | 190,417 steps | 70,378 steps (7.0 per iteration) |
-| 1M `subleq_small.poly` | 19,000,457 steps | 7,000,410 steps |
-| sieve `count=1000` | 14,584,670 steps | 14,407,539 steps |
+| 10k `subleq_small.poly` | 190,417 steps | 70,277 steps (7.0 per iteration) |
+| 1M `subleq_small.poly` | 19,000,457 steps | 7,000,309 steps |
+| sieve `count=1000` print | 14,584,670 steps | 594,698 steps |
+| sieve `count=1000` quiet (`NO_PRINT=1`) | 14,584,670 steps | 233,252 steps |
 
-The sieve program prints the same 1,000 primes before and after; its step count
-moves little because it spends most steps in `while` conditions, array indexing
-and multiply/divide helpers, which this change does not shrink.
+The sieve program prints the same 1,000 primes before and after. Its current
+count includes the later constant-folding, predicate, buffered-output and
+segmented-sieve changes below, not only the smaller loop body.
+
+## Constant folding, cheaper predicates, and buffered I/O (2026-12-21)
+
+Further SUBLEQ work cut both native execution and interpreted execution:
+
+- **Compile-time constants**: the generator tracks constant values and folds
+  constant expressions instead of emitting runtime arithmetic for them. It
+  also specializes multiply and divide by a constant and lowers comparisons to
+  cheaper predicate sequences.
+- **In-place updates**: `x := x + e` and `x := x - e` update `x` with one
+  temporary instead of copying it out and back, and `x := x - x` still yields
+  zero. Numeric loops count remaining iterations down in one cell; mutating
+  the loop variable falls back to re-evaluating the bound.
+- **VM I/O**: the embedded VM preloads stdin and buffers stdout until halt or
+  error, so a program that prints many numbers does not flush after every
+  byte. The fast path also scans memory words before dispatching.
+- **Segmented sieve**: `Sieve-subleq.poly` now uses one fixed 8192-slot array
+  with 6144-slot flag blocks and 1024 base-prime/new-multiple slots, so the
+  1M-prime run scans base primes once per block instead of dividing in every
+  block. `NO_PRINT` is a compile-time `const`. The full 1,000,000-prime
+  benchmark (`./run-benchmark.sh 1000000 8 both`) is recorded in
+  `sieve100/history.tsv`; print mean is 5528.114 ms and quiet mean is
+  2801.730 ms on host `big-lappy`.
+- **CLI run cap**: `poly --target subleq` still caps an embedded run at
+  100,000,000 steps. The benchmark emits assembly with `--emit-subleq` and
+  runs the sibling `subleq` VM with `--limit 8000000000` instead.
 
 ## Cheaper dispatch
 
@@ -260,7 +292,7 @@ at that commit the 1M run still executed exactly 19,000,457 instructions, so
 the gain was purely per-dispatch cost: ~8.7 -> ~8.1 ns in release and
 ~179 -> ~110 ns in debug. The release VM was already check-light, hence ~7%;
 the debug loop is where each bounds check and index is real work, hence 39%.
-The later codegen change above reduced the 1M count to 7,000,410.
+The later codegen change above reduced the 1M count to 7,000,309.
 
 ~~~bash
 git worktree add --detach /tmp/poly-base 51b6aa9
@@ -280,5 +312,5 @@ done
 hyperfine -N --warmup 2 --runs 10 \
     './compiler/target/release/poly --target subleq /tmp/s1000000.poly -o /tmp/x.subleq'
 ../subleq/target/release/subleq run /tmp/s1000000.subleq --limit 3000000000
-# halted after 7000410 steps (on stderr)
+# halted after 7000309 steps (on stderr)
 ~~~

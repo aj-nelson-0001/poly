@@ -1,6 +1,6 @@
 # Poly SUBLEQ Backend
 
-**Status:** Current for the development tree (through 2.0.0-preview.24)
+**Status:** Current for the development tree (after 2.0.0-preview.24)
 
 This document describes the implemented SUBLEQ target. It is a small, self-contained backend: Poly is lowered to SUBLEQ
 assembly, assembled to a 64-bit cell image, and run by a VM embedded in the compiler. No external toolchain is required.
@@ -23,8 +23,10 @@ Otherwise execution falls through to the next instruction. Two conventions make 
   low byte of `mem[a]` and falls through.
 
 The generated image uses 64-bit signed cells and starts at address 0. Arithmetic is built from subtraction, comparison,
-and branching; multiplication and division are repeated-addition loops, so they are correct for all 64-bit values but
-proportional in cost to the operands.
+and branching. The code generator tracks compile-time constants, folds constant expressions, updates `x := x + e` and
+similar forms in place, and specializes multiplication and division by a constant. General multiplication and division
+still use repeated-addition and restoring-division loops, so they are correct for all 64-bit values but proportional in
+cost to the operands.
 
 ## Target Model
 
@@ -55,9 +57,10 @@ poly --target subleq --project build-dir program.poly
 `--emit-subleq` prints the assembly without running it. `--check` transpiles and assembles without executing. `--project`
 writes `main.poly`, `main.subleq`, and a README describing how to rebuild and run the program.
 
-A SUBLEQ program is unbounded, so a run is capped at 100,000,000 instructions; exceeding the cap is reported as a
-non-halting program instead of hanging the terminal. Standard input is forwarded to `get`, and standard output is
-flushed after every write so prompts appear immediately.
+A SUBLEQ program is unbounded, so the CLI run is capped at 100,000,000 instructions; exceeding the cap is reported as a
+non-halting program instead of hanging the terminal. Standard input is read before execution and forwarded to `get`.
+Standard output is buffered while the program runs and written when it halts or fails, which makes tight output loops
+faster; use `#subleq` or the benchmark's `NO_PRINT` constant when output is not part of the measurement.
 
 ## Supported Poly Surface
 
@@ -70,6 +73,7 @@ flushed after every write so prompts appear immediately.
 - infinite `loop`, `break`, and `continue`
 - non-recursive Poly functions, called and inlined at each call site
 - `return` inside a function, including early returns
+- `requires` contracts are rejected here; they are supported only by the Rust target
 - `put` of integer and boolean expressions, and string literals
 - `get` of an integer, with an optional prompt
 - fixed-size integer arrays: `var a := [1, 2, 3]` or `var a [i32; 3] := [1, 2, 3]`, indexed loads in expressions, and `a[i] := v` stores
@@ -77,7 +81,8 @@ flushed after every write so prompts appear immediately.
 Array indexes are not bounds-checked: `a[i]` addresses `base + i` cells, so an index outside the declaration silently reads or
 writes neighbouring cells. A whole array cannot be assigned, compared, or `put`; only element access is supported. Because
 SUBLEQ has no indirect addressing, a load or store patches the operand word of its own instruction, so an array element access
-costs a few instructions more than a scalar one.
+costs a few instructions more than a scalar one. Compound stores such as `a[i] := a[i] + v` are supported. Comparisons use
+cheaper branch predicates, and functions still inline at each call site.
 
 Functions are inlined rather than called, so recursion is rejected. Because every call site expands the body, deeply
 nested or repeatedly called functions produce larger images; keep helper functions small on this target.

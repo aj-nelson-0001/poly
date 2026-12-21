@@ -45,6 +45,7 @@ the current Rust backend.
 | Collection loops | Yes | No | No | Yes | C and asm require a numeric range loop. JS lowers `loop x in` to `for...of`. Goose supports collection loops over fixed-size arrays and strings. |
 | `break`/`continue` | Yes | Yes | Limited | Yes | |
 | Simple Poly functions | Yes | Yes | Limited | Yes | C functions cannot be async or generic. |
+| `requires { <condition> }` contracts | Yes | No | No | No | Rust-target only. Each condition must be `bool`; Rust checks it with `assert!` on entry and may elide array bounds checks it proves. Other targets reject the clause. |
 | Structs | Yes | Plain only | Yes | Plain only | C rejects methods and generics; struct literals lower to C99 compound literals. Asm supports program-scope structs: field access, struct-literal variables, struct parameters (passed by reference), and struct-returning functions. JS supports plain structs as factory-style constructor functions; methods and generics are rejected. |
 | Enum declarations and variant values | Yes | Limited | Limited | No | C emits `typedef enum` with qualified enumerators; simple variants work in expressions and `match` patterns, payload-carrying variants are rejected. Asm supports unit variants in expressions and `match`; payload-carrying variants are rejected. |
 | Traits, impls, modules, aliases | Yes | No | No | No | Use a foreign helper or the Rust target. |
@@ -82,7 +83,9 @@ assembles it to 64-bit cell image, and runs it in a VM embedded in the compiler,
 `#subleq ... #endsubleq` blocks are appended verbatim after the generated halt. Fixed-size integer arrays are supported
 (`var a := [1, 2, 3]` or `var a [i32; 3] := [1, 2, 3]`, indexed loads, `a[i] := v` stores) by patching the operand word of a load or store
 instruction, since SUBLEQ has no indirect addressing; indexes are not bounds-checked. There is no general-purpose type
-mapping: every integer annotation collapses to one 64-bit cell. The full supported surface, type mapping, rejection list, and
+mapping: every integer annotation collapses to one 64-bit cell. The generator folds constant expressions, updates
+self-assignments in place, specializes constant multiplication and division, and the embedded VM reads stdin before
+execution and buffers stdout until the program halts. `requires` contracts are rejected on this target. The full supported surface, type mapping, rejection list, and
 diagnostic behavior are maintained in [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) against the implementation in
 `compiler/crates/poly-subleq-codegen/src/`.
 

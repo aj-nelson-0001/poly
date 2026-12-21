@@ -220,6 +220,11 @@ fn main()
 end fn
 ~~~
 
+Functions and methods can add one or more `requires { <bool expr> }` clauses
+before the body. The Rust target emits an assertion on entry for each clause
+and can elide array bounds checks that the clauses prove; other targets reject
+`requires` with a diagnostic.
+
 Foreign blocks must be at program scope and are emitted verbatim for the selected target. The block kinds are
 `#rust`, `#c`, `#asm`, `#js`, and `#goose`. Add `extern rust fn ...` or `extern c fn ...` at program scope
 when Poly-side argument and return checks are useful; declarations are not emitted. `#cpp` is rejected

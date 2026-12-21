@@ -11,6 +11,26 @@ target through `--target js`, a Goose target through `--target goose`, and C++ s
 Older preview notes below are historical. Current syntax uses fixed-size arrays
 by default; explicit heap-backed forms are being replaced slice by slice.
 
+## Development tree (after 2.0.0-preview.24)
+
+- **Rust `requires` contracts.** Functions and methods may declare one or more
+  `requires { <bool expr> }` clauses before the body. The Rust target emits an
+  entry `assert!` for each clause and removes array bounds checks when the
+  clauses or a provable loop range cover them. Other targets reject the clause
+  with a diagnostic naming the Rust target.
+- **SUBLEQ code generator and VM improvements.** Constant tracking and folding,
+  in-place self-add/subtract, constant multiply/divide specialization, cheaper
+  comparison predicates, stdin preloading, and buffered stdout until halt or
+  error. The 10k benchmark loop drops from 70,378 to 70,277 executed steps.
+- **Sieve benchmark and 1M support.** `Sieve-subleq.poly` is a segmented
+  odd-only sieve over one fixed 8192-slot array; it and `Sieve-asm.poly` have a
+  compile-time `NO_PRINT` switch. `benches/sieve100/run-benchmark.sh` builds
+  Rust through `--project`/Cargo, supports `print`/`quiet`/`both` modes and any
+  count, finds the sibling SUBLEQ VM, and records 1,000,000-prime runs in
+  `history.tsv`.
+- **Generated Cargo dev profile.** `--project` writes `opt-level = 3` and
+  `overflow-checks = false` for the dev profile.
+
 ## What's New in 2.0.0-preview.24
 
 - **Fixed-size arrays reach the assembly and SUBLEQ backends.**

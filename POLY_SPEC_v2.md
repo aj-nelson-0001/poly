@@ -503,6 +503,19 @@ end fn
 `ustring` is still heap-backed (`String`) in the current Rust backend; the
 fixed-size string slice is pending.
 
+A function or method can declare one or more `requires { <condition> }` clauses
+before its body. Each condition must have type `bool`. The Rust target checks
+the conditions with `assert!` on entry and can drop array bounds checks that
+they prove unnecessary. The other targets reject `requires`.
+
+~~~poly fragment
+fn first_value(values: Vec<i32>, i: i32): i32
+    requires { values.len() > 0 }
+    requires { i >= 0 and i < values.len() }
+    return values[i]
+end fn
+~~~
+
 **Complex functions** (generics, closures, async, trait bounds) go in `#rust` blocks:
 
 ~~~rust

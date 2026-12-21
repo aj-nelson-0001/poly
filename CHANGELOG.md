@@ -4,6 +4,32 @@ All notable changes to the Poly language compiler will be documented in this fil
 
 ## [Unreleased]
 
+### Added
+
+- **Rust `requires` contracts.** Functions and methods can declare one or more
+  `requires { <bool expr> }` clauses before the body. The Rust target emits an
+  entry `assert!` for each clause and replaces array indexing with
+  `get_unchecked`/`get_unchecked_mut` when the clauses (or a provable loop
+  range) remove the bounds check. Other targets reject the clause with a
+  diagnostic that names the Rust target.
+- **SUBLEQ codegen optimizations.** The generator tracks compile-time
+  constants, folds constant expressions, updates `x := x + e`-style
+  self-assignments in place, specializes constant multiplication and division,
+  and uses cheaper comparison predicates. The embedded VM preloads stdin and
+  buffers stdout until halt or error instead of flushing after every byte.
+- **Generated Cargo projects optimize the dev profile.** `--project` now sets
+  `profile.dev.opt-level = 3` and disables overflow checks so `cargo run` is
+  fast without passing `--release`; Poly arithmetic wraps by definition.
+
+### Changed
+
+- **Sieve variants and benchmark support 1M primes.** `Sieve-subleq.poly` is a
+  segmented odd-only sieve over a fixed array with `NO_PRINT`; `Sieve-asm.poly`
+  gains the same `NO_PRINT` switch. `benches/sieve100/run-benchmark.sh` now
+  builds Rust through `--project`/Cargo, supports arbitrary counts and
+  `print`/`quiet`/`both` modes, finds the sibling SUBLEQ VM in its release or
+  debug target directory, and appends to `history.tsv`.
+
 ## [2.0.0-preview.24] - 2026-12-04
 
 ### Added

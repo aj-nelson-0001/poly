@@ -1,6 +1,6 @@
 # One Sieve, Six Backends
 
-**Status:** Experiment notes for Poly 2.0.0-preview.24
+**Status:** Experiment notes for Poly 2.0.0-preview.24, updated 2026-12-21 for the development tree
 
 This document records what happened when the same program — a sieve of
 Eratosthenes that prints the first N primes — was pushed through every backend
@@ -165,11 +165,16 @@ poly --target subleq --check Sieve.poly
 
 Fixed-size arrays of `int` and `bool` do work now (`var a := [true, false]` or
 `var a [bool; 2] := [true, false]` checks clean), but they are fixed caps in the
-data area rather than growable storage, and `.push` is rejected. So the variant sieves the same way as the
-others — odd numbers only, crossed off one block of `CHUNK = 1024` slots at a
-time — with one flag per odd number instead of a packed bit, because SUBLEQ has
-no bitwise operators. The few base primes below `sqrt(limit)` are retested by
-trial division inside each block; that is cheaper than a second array here.
+data area rather than growable storage, and `.push` is rejected. So the variant
+sieve the same way as the others — odd numbers only, with one flag per odd
+number instead of a packed bit, because SUBLEQ has no bitwise operators. The
+current variant is segmented. One fixed 8192-slot array (`TOTAL_SLOTS := 8192`)
+holds the `CHUNK = 6144` block flags, up to `BASE_SLOTS = 1024` base primes, and
+the next multiple for each base prime in the block stream. It sieves the base
+primes once, then advances their next multiples per block instead of retesting
+by trial division. `MAX_LIMIT = 50000000` covers the 1,000,000-prime run (last
+prime 15485863). A compile-time `NO_PRINT := 0` const acts as the quiet switch,
+matching the `NO_PRINT` timing mode on the native targets.
 
 ~~~bash
 # Transpile error: the SUBLEQ backend does not support method calls
@@ -221,8 +226,9 @@ experiment and can lag behind; treat the repository as the source of truth.
 - `Sieve-asm.poly` and `run-sieve-asm.sh` — packed odd-only sieve over a static
   arena, count from `const PRIME_COUNT`, freestanding link, one command to build
   and run.
-- `Sieve-subleq.poly` — the same odd-only sieve with one flag per odd number in
-  1024-slot blocks, count read with a plain `get`.
+- `Sieve-subleq.poly` — the segmented odd-only sieve over one 8192-slot array
+  (6144 block flags, 1024 base-prime slots, 1024 next-multiple slots), count
+  read with a plain `get`, compile-time `NO_PRINT` switch.
 - `run-sieve-tests.sh` — builds every variant in a temporary directory and
   asserts the primes it prints, so a backend regression shows up as a failure
   rather than as silently different output.
@@ -235,7 +241,7 @@ times it with `hyperfine`:
 
 | Target | Emit | Build |
 | --- | --- | --- |
-| `rust` | `--target rust --emit-rust` | `rustc --edition 2021 -O` |
+| `rust` | `--target rust --project` | `cargo build` (generated dev profile, `opt-level = 3`) |
 | `c` | `--target c --emit-c` | `cc -O2` |
 | `goose` | `--target goose --emit-goose` | `goose build` (default `-O2`) |
 | `asm` | `--target asm --emit-asm` | `cc -nostdlib -static` |
@@ -250,8 +256,9 @@ cd benches/sieve100
 The three positional arguments are `count` (default 100), `runs` (default 100)
 and `mode`: `print` times the whole program, `quiet` times the sieve alone with
 `NO_PRINT=1`, and `both` prints both tables. Environment overrides: `POLY`,
-`GOOSE`, `CC`, `SUBLEQ_BIN`, `WARMUP` (default 5), `ASM_RUNS` (3), `SUBLEQ_RUNS`
-(3) and `HISTORY` (default `./history.tsv`).
+`GOOSE`, `CC`, `SUBLEQ_BIN`, `SUBLEQ_LIMIT` (default `8000000000`), `WARMUP`
+(default 5), `ASM_RUNS` (3), `SUBLEQ_RUNS` (3), `HISTORY` (default
+`./history.tsv`) and `BENCH_HOST` (default `uname -n`).
 
 Two properties are worth knowing before trusting a number:
 
@@ -261,15 +268,33 @@ Two properties are worth knowing before trusting a number:
   row can never come from a program that silently stopped printing.
 - **`asm` and `subleq` are not comparable to the rest.** The asm variant has no
   input, so its count is the `const PRIME_COUNT` in the source; `run-benchmark.sh`
-  rewrites that line with `sed` before emitting. The SUBLEQ variant is pinned to
-  `n = 1000`, because the VM executes one instruction at a time and the flag array
-  is a fixed 8192 slots; its time is interpreter time, not machine time.
+  rewrites that line with `sed` before emitting. The SUBLEQ variant reads its
+  count with a plain `get` and runs at 1,000,000 primes; its time is interpreted
+  time, not machine time. `run-benchmark.sh` emits it with `--emit-subleq` and
+  runs the sibling `subleq` VM with `--limit 8000000000` (the CLI's built-in run
+  limit is 100,000,000, which is enough for small runs only).
 
 Every timed row is appended to `history.tsv`, so a slow patch shows up as a diff
 after the console output is gone. The columns are
 `date commit count mode backend mean_ms sigma_ms min_ms runs note`, one row per
 backend per table, with `NA` where `hyperfine` did not report a value (the
 earlier rounds recorded means only) and a free-text `note` naming the pass.
+
+### Measured run: 1,000,000 primes (2026-12-21)
+
+Command: `cd benches/sieve100 && ./run-benchmark.sh 1000000 8 both`, on host
+`big-lappy`, commit `148db07`, against the release build of the sibling SUBLEQ
+VM. All three print modes printed 1,000,000 primes with last prime `15485863`;
+the quiet runs printed nothing. Native targets used 8 timed runs; `asm` and
+`subleq` used 3.
+
+| Target | Print mean ms | Print sigma | Print min | Quiet mean ms | Quiet sigma | Quiet min |
+| --- | --- | --- | --- | --- | --- | --- |
+| `rust` | 126.026 | 13.872 | 108.063 | 46.478 | 3.833 | 40.654 |
+| `c` | 98.626 | 15.884 | 82.319 | 34.638 | 5.518 | 30.445 |
+| `goose` | 114.902 | 2.923 | 109.624 | 43.719 | 5.943 | 37.296 |
+| `asm` | 1512.729 | 75.676 | 1451.085 | 650.063 | 35.953 | 615.599 |
+| `subleq` | 5528.114 | 209.750 | 5307.071 | 2801.730 | 160.425 | 2624.484 |
 
 All of this is one host, four cores, no `perf`: treat differences under ~5% as
 noise, and only compare rows from the same session and load.
@@ -285,6 +310,15 @@ the assembly backend resolves module-level `const`. `Sieve-c.poly` and
 `Sieve-asm.poly` use the fixed constructs, so
 `tests/sieve/run-sieve-tests.sh` fails if any of them regress; CI runs that
 script on Linux.
+
+The SUBLEQ variant has also moved past the original trial-division version. It
+now runs the segmented sieve to 1,000,000 primes and supports a compile-time
+quiet mode (`NO_PRINT`). The compiler's SUBLEQ generator tracks constants,
+folds constant expressions, specializes constant multiply/divide, uses cheaper
+predicates, and the embedded VM preloads stdin and buffers stdout; the 10k
+benchmark loop now executes 70,277 steps (down from 70,378). See
+[POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) and
+[benches/README.md](benches/README.md).
 
 Those fixes do not make `Sieve.poly` portable — array support is the real gap.
 `asm` and `subleq` now accept fixed-size array declarations and indexed

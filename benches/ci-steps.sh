@@ -5,7 +5,7 @@
 # instruction per iteration and still fit inside its 500 ms ceiling on a fast
 # runner. This gate reads the instruction count the embedded VM actually
 # executes (the CLI's --steps flag) for the fixed 10k program and fails when it
-# grows past the recorded 70,378 (7 per iteration plus the prologue).
+# grows past the recorded 70,277 (7 per iteration plus the prologue).
 #
 # The count is a snapshot, not an estimate: an intentional codegen change that
 # moves it should update STEPS_LIMIT here and the table in benches/README.md.
@@ -15,11 +15,11 @@
 #
 # Environment:
 #   POLY          path to the poly binary (default: compiler/target/debug/poly)
-#   STEPS_LIMIT   ceiling for the 10k program (default: 70378)
+#   STEPS_LIMIT   ceiling for the 10k program (default: 70277)
 set -uo pipefail
 
 poly=${POLY:-compiler/target/debug/poly}
-limit=${STEPS_LIMIT:-70378}
+limit=${STEPS_LIMIT:-70277}
 
 case $poly in
 /*) ;;

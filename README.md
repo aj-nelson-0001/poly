@@ -105,6 +105,21 @@ Add `--strict` to reject calls to foreign functions that lack an explicit
 (the native compiler validates them), but strict mode makes Poly surface
 them, which is useful in CI.
 
+### Development tree (after 2.0.0-preview.24)
+
+- **`requires { ... }` contracts on Rust functions and methods.** Each clause is
+  emitted as an entry `assert!`; provable clauses and eligible loops let array
+  indexing skip bounds checks. Other targets reject the clause and name the Rust
+  target.
+- **Faster SUBLEQ output and a 1M-prime sieve.** The SUBLEQ generator tracks
+  constants, folds constant expressions, updates `x := x +/- e` in place, and
+  specializes constant multiply/divide; the embedded VM preloads stdin and
+  buffers stdout. `Sieve-subleq.poly` is now a segmented odd-only sieve that
+  runs 1,000,000 primes with a `NO_PRINT` switch.
+- **Generated Cargo projects optimize the dev profile.** `--project` sets
+  `opt-level = 3` and disables overflow checks, so `cargo run` is fast without
+  `--release`.
+
 ### What's New in 2.0.0-preview.24
 
 **Fixed-size arrays reach the assembly and SUBLEQ backends, and `--check` must

@@ -1,10 +1,45 @@
 # Poly — Session Progress
 
 Working log of improvements made to the Poly compiler, playground, and tooling.
-Last updated: 2026-12-04.
+Last updated: 2026-12-21.
 
 Older entries may show `Vec<T>` annotations for fixed-size arrays; current syntax
 uses `var a := [1, 2, 3]` or `var a [T; N] := ...`.
+
+## `requires` contracts, SUBLEQ optimizations, and the 1M sieve benchmark (2026-12-21)
+
+- **Rust `requires` contracts**: functions and methods accept one or more
+  `requires { <bool expr> }` clauses before the body. The Rust target emits an
+  entry `assert!` for each clause and uses `get_unchecked`/`get_unchecked_mut`
+  when the clauses or a provable loop range remove the bounds check. Non-Rust
+  targets reject the clause with a diagnostic naming the Rust target. Documented
+  in `POLY_SPEC_v2.md`, `POLY_QUICK_REFERENCE.md`, `POLY_V2_SUPPORT_MATRIX.md`,
+  and `CHANGELOG.md`.
+- **SUBLEQ codegen and VM**: the generator now tracks compile-time constants,
+  folds constant expressions, updates `x := x + e` and `x := x - e` in place,
+  specializes constant multiply and divide, and uses cheaper comparison
+  predicates. The embedded VM preloads stdin and buffers stdout until halt or
+  error, and scans words on a fast path. `POLY_SUBLEQ_BLOCKS.md` describes the
+  current behaviour and limits, including the 100,000,000-step CLI run cap.
+- **Sieve and benchmark update**: `Sieve-subleq.poly` is a segmented odd-only
+  sieve over one fixed 8192-slot array (`CHUNK = 6144`, `BASE_SLOTS = 1024`,
+  `MAX_LIMIT = 50000000`) that stores base primes and their next multiples
+  instead of retesting by trial division. It and `Sieve-asm.poly` have a
+  compile-time `NO_PRINT` switch. `benches/sieve100/run-benchmark.sh` builds
+  Rust through `--project`/Cargo, supports arbitrary counts and
+  `print`/`quiet`/`both` modes, finds the sibling SUBLEQ VM, and appends rows to
+  `history.tsv`.
+- **Measured**: full benchmark `./run-benchmark.sh 1000000 8 both` on host
+  `big-lappy`, commit `148db07`; all three print modes printed 1,000,000 primes
+  with last prime 15485863. Mean print times: Rust 126.026 ms, C 98.626 ms,
+  Goose 114.902 ms, asm 1512.729 ms, SUBLEQ 5528.114 ms. Quiet means: Rust
+  46.478 ms, C 34.638 ms, Goose 43.719 ms, asm 650.063 ms, SUBLEQ 2801.730 ms.
+  Exact counts through the release CLI: 10k benchmark 70,277 steps (limit
+  70,277), sieve 1000 print 594,698 steps and quiet 233,252 steps.
+- **Checks**: `cargo fmt --all -- --check` and `cargo test --workspace
+  --all-targets` passed before the benchmark; `POLY=... benches/ci-steps.sh`
+  passed with 70,277 steps; `python3 scripts/check_markdown.py` run after the
+  documentation edits.
 
 ## Arrays on asm and SUBLEQ, and `--check` needs a target (2026-12-04)
 

@@ -449,6 +449,9 @@ pub struct FunctionDecl {
     // The body; `None` for a signature with no body (e.g. a trait method or an
     // external declaration).
     pub body: Option<Block>,
+    // `requires { <bool expr> }` preconditions, checked on entry. They also
+    // let the Rust backend drop bounds checks they prove unnecessary.
+    pub requires: Vec<Expression>,
     // True for `async fn`.
     pub is_async: bool,
     // Generic parameters such as `<T: Display>`.

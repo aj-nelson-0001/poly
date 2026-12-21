@@ -219,6 +219,9 @@ impl Transpiler {
         }) {
             return Err(CPP_RESERVED.to_string());
         }
+        if language != "rust" && Self::program_has_requires(&program) {
+            return Err("`requires` contracts are only supported by the rust target".to_string());
+        }
         // Non-selected foreign blocks and extern declarations are removed
         // before semantic checking; ordinary Poly statements are retained for
         // every target.
@@ -235,6 +238,51 @@ impl Transpiler {
                 _ => true,
             });
         Ok(program)
+    }
+
+    /// True when the program contains any `requires` clause, including in
+    /// nested blocks, modules, or method declarations.
+    fn program_has_requires(program: &Program) -> bool {
+        program
+            .statements
+            .iter()
+            .any(|statement| Self::statement_has_requires(&statement.node))
+    }
+
+    fn block_has_requires(block: &poly_parser::Block) -> bool {
+        block
+            .iter()
+            .any(|statement| Self::statement_has_requires(&statement.node))
+    }
+
+    fn function_has_requires(function: &poly_parser::FunctionDecl) -> bool {
+        !function.requires.is_empty()
+            || function.body.as_ref().is_some_and(Self::block_has_requires)
+    }
+
+    fn statement_has_requires(statement: &poly_parser::Statement) -> bool {
+        match statement {
+            poly_parser::Statement::FunctionDeclaration(function) => {
+                Self::function_has_requires(function)
+            }
+            poly_parser::Statement::StructDeclaration(decl) => {
+                decl.methods.iter().any(Self::function_has_requires)
+            }
+            poly_parser::Statement::EnumDeclaration(decl) => {
+                decl.methods.iter().any(Self::function_has_requires)
+            }
+            poly_parser::Statement::TraitDeclaration(decl) => {
+                decl.methods.iter().any(Self::function_has_requires)
+            }
+            poly_parser::Statement::ImplDeclaration(decl) => {
+                decl.methods.iter().any(Self::function_has_requires)
+            }
+            poly_parser::Statement::ModuleDeclaration(decl) => {
+                Self::block_has_requires(&decl.statements)
+            }
+            poly_parser::Statement::Block(block) => Self::block_has_requires(block),
+            _ => false,
+        }
     }
 
     /// Transpile Poly source through the intermediate representation pipeline
@@ -423,6 +471,116 @@ mod tests {
             .map(|(index, _)| index + 1)
             .ok_or("generated Rust should declare b")?;
         assert_eq!(map.lookup_target_line(b_line), Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn requires_checks_at_entry_and_drops_proven_bounds_checks(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let source = concat!(
+            "fn pick(i: i32, arr: Vec<i32>): i32\n",
+            "    requires { i >= 0 and i < arr.len() }\n",
+            "    return arr[i]\n",
+            "end fn\n",
+            "fn main()\n",
+            "    var arr Vec<i32> := [1, 2, 3]\n",
+            "    put pick(1, arr)\n",
+            "end fn",
+        );
+        let rust = Transpiler::new().transpile_checked(source)?;
+        assert!(
+            rust.contains("assert!(((i >= 0) && (i < (arr.len() as i32)))"),
+            "missing entry assert: {rust}"
+        );
+        assert!(
+            rust.contains("get_unchecked"),
+            "missing unchecked read: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn index_without_contract_keeps_bounds_check() -> Result<(), Box<dyn std::error::Error>> {
+        let source = concat!(
+            "fn pick(i: i32, arr: Vec<i32>): i32\n",
+            "    return arr[i]\n",
+            "end fn\n",
+        );
+        let rust = Transpiler::new().transpile_checked(source)?;
+        assert!(
+            !rust.contains("get_unchecked"),
+            "unexpected unchecked: {rust}"
+        );
+        assert!(
+            rust.contains("[(i) as usize]"),
+            "missing bounds check: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn requires_proven_index_write_uses_unchecked_mut() -> Result<(), Box<dyn std::error::Error>> {
+        let source = concat!(
+            "fn set(i: i32, arr: Vec<i32>)\n",
+            "    requires { i >= 0 and i < arr.len() }\n",
+            "    arr[i] := 7\n",
+            "end fn\n",
+        );
+        let rust = Transpiler::new().transpile_checked(source)?;
+        assert!(
+            rust.contains("get_unchecked_mut"),
+            "missing unchecked write: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loop_range_proves_bounds_without_requires() -> Result<(), Box<dyn std::error::Error>> {
+        let source = concat!(
+            "fn total(arr: Vec<i32>): i32\n",
+            "    var sum i32 := 0\n",
+            "    loop i 0..arr.len() - 1\n",
+            "        sum := sum + arr[i]\n",
+            "    end loop\n",
+            "    return sum\n",
+            "end fn\n",
+        );
+        let rust = Transpiler::new().transpile_checked(source)?;
+        assert!(
+            rust.contains("get_unchecked"),
+            "missing unchecked read in loop range: {rust}"
+        );
+        assert!(
+            !rust.contains("arr[(i) as usize]"),
+            "bounds check survived in loop range: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn requires_is_rejected_for_non_rust_targets() -> Result<(), Box<dyn std::error::Error>> {
+        let source = concat!(
+            "fn main()\n",
+            "    requires { true }\n",
+            "    put 1\n",
+            "end fn\n",
+        );
+        let Err(error) = Transpiler::new().transpile_target(source, "c") else {
+            panic!("expected an Err result")
+        };
+        assert!(error.contains("rust target"), "unexpected error: {error}");
+        Ok(())
+    }
+
+    #[test]
+    fn requires_condition_must_be_bool() -> Result<(), Box<dyn std::error::Error>> {
+        let source = concat!(
+            "fn main()\n",
+            "    requires { 1 }\n",
+            "    put 1\n",
+            "end fn\n",
+        );
+        assert!(Transpiler::new().transpile_checked(source).is_err());
         Ok(())
     }
 

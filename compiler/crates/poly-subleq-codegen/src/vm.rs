@@ -89,17 +89,45 @@ pub fn execute<R: Read, W: Write>(
     max_steps: u64,
 ) -> Result<Outcome, VmError> {
     let mut memory = image.words.clone();
+    let mut input_bytes = Vec::new();
+    input.read_to_end(&mut input_bytes)?;
+    let mut out_buf: Vec<u8> = Vec::with_capacity(256);
+    let result = run(
+        &mut memory,
+        image.entry() as usize,
+        &input_bytes,
+        &mut out_buf,
+        max_steps,
+    );
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = output.write_all(&out_buf);
+            let _ = output.flush();
+            return Err(error);
+        }
+    };
+    output.write_all(&out_buf)?;
+    output.flush()?;
+    Ok(outcome)
+}
+
+fn run(
+    memory: &mut [i64],
+    mut pc: usize,
+    input: &[u8],
+    out_buf: &mut Vec<u8>,
+    max_steps: u64,
+) -> Result<Outcome, VmError> {
     let length = memory.len();
     // Operands are compared as unsigned words, so the same check rejects a
     // leftover negative address and one past the end of memory.
     let width = length as u64;
-    let mut pc = image.entry() as usize;
+    let mut input_pos = 0usize;
     let mut steps: u64 = 0;
-    let mut written: u64 = 0;
 
     loop {
         if steps >= max_steps {
-            output.flush()?;
             return Ok(Outcome::StepLimit { steps });
         }
         // Fetch all three words behind one range check; a truncated tail is a
@@ -109,13 +137,37 @@ pub fn execute<R: Read, W: Write>(
         };
         steps += 1;
 
+        if a >= 0 && b >= 0 {
+            if (a as u64) >= width {
+                return Err(VmError::BadCell(a));
+            }
+            if (b as u64) >= width {
+                return Err(VmError::BadCell(b));
+            }
+            let source = a as usize;
+            let target = b as usize;
+            let value = memory[target].wrapping_sub(memory[source]);
+            memory[target] = value;
+            if value <= 0 {
+                if c < 0 {
+                    return Ok(Outcome::Halted { steps });
+                }
+                pc = c as usize;
+            } else {
+                pc += 3;
+            }
+            continue;
+        }
+
         if a == -1 {
             // Input device: read one byte into mem[b], -1 on end of input.
             let cell = cell_index(b, length)?;
-            let mut byte = [0u8; 1];
-            let value = match input.read(&mut byte)? {
-                0 => -1,
-                _ => i64::from(byte[0]),
+            let value = match input.get(input_pos) {
+                Some(&byte) => {
+                    input_pos += 1;
+                    i64::from(byte)
+                }
+                None => -1,
             };
             memory[cell] = value;
             pc += 3;
@@ -124,36 +176,21 @@ pub fn execute<R: Read, W: Write>(
 
         if b == -1 {
             // Output device: write the low byte of mem[a].
-            let cell = cell_index(a, length)?;
-            output.write_all(&[(memory[cell] & 0xff) as u8])?;
-            written += 1;
-            if written > MAX_OUTPUT_BYTES {
+            if (a as u64) >= width {
+                return Err(VmError::BadCell(a));
+            }
+            if out_buf.len() as u64 >= MAX_OUTPUT_BYTES {
                 return Err(VmError::OutputLimit);
             }
+            out_buf.push((memory[a as usize] & 0xff) as u8);
             pc += 3;
             continue;
         }
 
-        if (a as u64) >= width {
+        if a < 0 {
             return Err(VmError::BadCell(a));
         }
-        if (b as u64) >= width {
-            return Err(VmError::BadCell(b));
-        }
-        let source = a as usize;
-        let target = b as usize;
-        let value = memory[target].wrapping_sub(memory[source]);
-        memory[target] = value;
-
-        if value <= 0 {
-            if c < 0 {
-                output.flush()?;
-                return Ok(Outcome::Halted { steps });
-            }
-            pc = c as usize;
-        } else {
-            pc += 3;
-        }
+        return Err(VmError::BadCell(b));
     }
 }
 

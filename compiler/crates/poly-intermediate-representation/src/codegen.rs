@@ -106,6 +106,551 @@ use poly_parser::{int_literal_text, parse_int_literal_i64};
 
 use crate::intermediate_representation::*;
 
+/// Remove redundant parentheses so contract clauses match structurally.
+fn strip_parens(mut expr: &Expr) -> &Expr {
+    while let Expr::Parenthesized(inner) = expr {
+        expr = inner;
+    }
+    expr
+}
+
+/// Read an integer literal, accepting both `Literal::Int("-1")` and a
+/// negated positive literal produced by the parser.
+fn literal_int(expr: &Expr) -> Option<i64> {
+    match strip_parens(expr) {
+        Expr::Literal(Literal::Int(text)) => text.parse::<i64>().ok(),
+        Expr::UnaryOp {
+            op: UnaryOp::Neg,
+            expr,
+        } => literal_int(expr).and_then(|value| value.checked_neg()),
+        _ => None,
+    }
+}
+
+/// Structural equality for the expression shapes that appear in simple
+/// contract clauses (identifiers, integer/bool literals, operators, field and
+/// method access, and indexing).
+fn exprs_structurally_equal(left: &Expr, right: &Expr) -> bool {
+    match (strip_parens(left), strip_parens(right)) {
+        (Expr::Identifier(a), Expr::Identifier(b)) => a == b,
+        (Expr::Literal(Literal::Int(a)), Expr::Literal(Literal::Int(b))) => a == b,
+        (Expr::Literal(Literal::Bool(a)), Expr::Literal(Literal::Bool(b))) => a == b,
+        (
+            Expr::BinaryOp {
+                op: left_op,
+                left: left_left,
+                right: left_right,
+            },
+            Expr::BinaryOp {
+                op: right_op,
+                left: right_left,
+                right: right_right,
+            },
+        ) => {
+            left_op == right_op
+                && exprs_structurally_equal(left_left, right_left)
+                && exprs_structurally_equal(left_right, right_right)
+        }
+        (
+            Expr::UnaryOp {
+                op: left_op,
+                expr: left_expr,
+            },
+            Expr::UnaryOp {
+                op: right_op,
+                expr: right_expr,
+            },
+        ) => {
+            std::mem::discriminant(left_op) == std::mem::discriminant(right_op)
+                && exprs_structurally_equal(left_expr, right_expr)
+        }
+        (
+            Expr::FieldAccess {
+                object: left_object,
+                field: left_field,
+            },
+            Expr::FieldAccess {
+                object: right_object,
+                field: right_field,
+            },
+        ) => left_field == right_field && exprs_structurally_equal(left_object, right_object),
+        (
+            Expr::MethodCall {
+                object: left_object,
+                method: left_method,
+                args: left_args,
+            },
+            Expr::MethodCall {
+                object: right_object,
+                method: right_method,
+                args: right_args,
+            },
+        ) => {
+            left_method == right_method
+                && left_args.len() == right_args.len()
+                && exprs_structurally_equal(left_object, right_object)
+                && left_args
+                    .iter()
+                    .zip(right_args.iter())
+                    .all(|(a, b)| exprs_structurally_equal(a, b))
+        }
+        (
+            Expr::Index {
+                object: left_object,
+                index: left_index,
+            },
+            Expr::Index {
+                object: right_object,
+                index: right_index,
+            },
+        ) => {
+            exprs_structurally_equal(left_object, right_object)
+                && exprs_structurally_equal(left_index, right_index)
+        }
+        _ => false,
+    }
+}
+
+/// True when evaluating `expr` has no side effects, so it can be evaluated
+/// once instead of twice (or reordered) without changing behavior.
+fn expr_is_side_effect_free(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal(_) | Expr::Identifier(_) => true,
+        Expr::Parenthesized(inner)
+        | Expr::UnaryOp { expr: inner, .. }
+        | Expr::As { expr: inner, .. }
+        | Expr::Try(inner) => expr_is_side_effect_free(inner),
+        Expr::BinaryOp { left, right, .. } => {
+            expr_is_side_effect_free(left) && expr_is_side_effect_free(right)
+        }
+        Expr::FieldAccess { object, .. } | Expr::TupleIndex { object, .. } => {
+            expr_is_side_effect_free(object)
+        }
+        Expr::Index { object, index } => {
+            expr_is_side_effect_free(object) && expr_is_side_effect_free(index)
+        }
+        _ => false,
+    }
+}
+
+/// Flatten an `and` chain into its individual conjuncts.
+fn collect_conjuncts(expr: &Expr, out: &mut Vec<Expr>) {
+    match strip_parens(expr) {
+        Expr::BinaryOp {
+            op: BinaryOp::And,
+            left,
+            right,
+        } => {
+            collect_conjuncts(left, out);
+            collect_conjuncts(right, out);
+        }
+        other => out.push(other.clone()),
+    }
+}
+
+/// Match `<object>.len()` and return the receiver expression.
+fn len_call_object(expr: &Expr) -> Option<&Expr> {
+    match strip_parens(expr) {
+        Expr::MethodCall {
+            object,
+            method,
+            args,
+        } if method == "len" && args.is_empty() => Some(object),
+        _ => None,
+    }
+}
+
+/// Match `object.len() - 1`.
+fn is_len_minus_one(expr: &Expr, object: &Expr) -> bool {
+    match strip_parens(expr) {
+        Expr::BinaryOp {
+            op: BinaryOp::Sub,
+            left,
+            right,
+        } => {
+            literal_int(right) == Some(1)
+                && len_call_object(left)
+                    .is_some_and(|receiver| exprs_structurally_equal(receiver, object))
+        }
+        _ => false,
+    }
+}
+
+/// True when a conjunct proves `<index> >= 0`.
+fn proves_non_negative(conjunct: &Expr, index: &Expr) -> bool {
+    match strip_parens(conjunct) {
+        Expr::BinaryOp {
+            op: BinaryOp::GtEq,
+            left,
+            right,
+        } => {
+            (literal_int(right) == Some(0) && exprs_structurally_equal(left, index))
+                || (literal_int(left) == Some(0) && exprs_structurally_equal(right, index))
+        }
+        Expr::BinaryOp {
+            op: BinaryOp::Gt,
+            left,
+            right,
+        } => {
+            (literal_int(right) == Some(-1) && exprs_structurally_equal(left, index))
+                || (literal_int(left) == Some(-1) && exprs_structurally_equal(right, index))
+        }
+        _ => false,
+    }
+}
+
+/// True when a conjunct proves `<index> < <object>.len()`.
+fn proves_upper_bound(conjunct: &Expr, object: &Expr, index: &Expr) -> bool {
+    match strip_parens(conjunct) {
+        Expr::BinaryOp {
+            op: BinaryOp::Lt,
+            left,
+            right,
+        } => {
+            (exprs_structurally_equal(left, index)
+                && len_call_object(right)
+                    .is_some_and(|receiver| exprs_structurally_equal(receiver, object)))
+                || (len_call_object(left)
+                    .is_some_and(|receiver| exprs_structurally_equal(receiver, object))
+                    && exprs_structurally_equal(right, index))
+        }
+        Expr::BinaryOp {
+            op: BinaryOp::LtEq,
+            left,
+            right,
+        } => exprs_structurally_equal(left, index) && is_len_minus_one(right, object),
+        Expr::BinaryOp {
+            op: BinaryOp::GtEq,
+            left,
+            right,
+        } => is_len_minus_one(left, object) && exprs_structurally_equal(right, index),
+        _ => false,
+    }
+}
+
+/// Extract the receiver object from a `<object>.len() - 1` expression.
+fn len_minus_one_object(expr: &Expr) -> Option<&Expr> {
+    match strip_parens(expr) {
+        Expr::BinaryOp {
+            op: BinaryOp::Sub,
+            left,
+            right,
+        } if literal_int(right) == Some(1) => len_call_object(left),
+        _ => None,
+    }
+}
+
+/// True when a `requires` clause list proves `object[index]` is in bounds.
+fn clauses_prove_index_in_bounds(clauses: &[Expr], object: &Expr, index: &Expr) -> bool {
+    clauses.iter().any(|clause| {
+        let mut conjuncts = Vec::new();
+        collect_conjuncts(clause, &mut conjuncts);
+        conjuncts
+            .iter()
+            .any(|conjunct| proves_non_negative(conjunct, index))
+            && conjuncts
+                .iter()
+                .any(|conjunct| proves_upper_bound(conjunct, object, index))
+    })
+}
+
+/// Root variable name of a simple lvalue-like expression.
+fn root_identifier(expr: &Expr) -> Option<&str> {
+    match strip_parens(expr) {
+        Expr::Identifier(name) => Some(name),
+        Expr::FieldAccess { object, .. } | Expr::TupleIndex { object, .. } => {
+            root_identifier(object)
+        }
+        _ => None,
+    }
+}
+
+/// True when assigning `target` reassigns the loop variable.
+fn target_assigns_variable(target: &Expr, variable: &str) -> bool {
+    match strip_parens(target) {
+        Expr::Identifier(name) => name == variable,
+        Expr::FieldAccess { object, .. } | Expr::TupleIndex { object, .. } => {
+            target_assigns_variable(object, variable)
+        }
+        // Writing an element does not change the index variable.
+        Expr::Index { .. } => false,
+        _ => true,
+    }
+}
+
+/// True when assigning or mutating `target` can change the indexed object or
+/// its length (including assigning one of its parent fields).
+fn target_invalidates_object(target: &Expr, object: &Expr) -> bool {
+    if exprs_structurally_equal(target, object) {
+        return true;
+    }
+    match strip_parens(object) {
+        Expr::FieldAccess { object: inner, .. } | Expr::TupleIndex { object: inner, .. } => {
+            target_invalidates_object(target, inner)
+        }
+        _ => false,
+    }
+}
+
+/// True when a declaration or binding name hides the loop variable or the
+/// object's root variable.
+fn declared_name_invalidates(name: &str, variable: &str, object: &Expr) -> bool {
+    name == variable || root_identifier(object).is_some_and(|root| name == root)
+}
+
+/// True when a method-call receiver can change the proven object's length.
+fn receiver_invalidates_object(receiver: &Expr, object: &Expr) -> bool {
+    if exprs_structurally_equal(receiver, object) {
+        return true;
+    }
+    match (root_identifier(receiver), root_identifier(object)) {
+        (Some(receiver_root), Some(object_root)) => {
+            receiver_root == object_root && matches!(strip_parens(receiver), Expr::Identifier(_))
+        }
+        _ => false,
+    }
+}
+
+/// True when an argument can pass the proven object to a callee that might
+/// change its length.
+fn argument_invalidates_object(argument: &Expr, object: &Expr) -> bool {
+    if exprs_structurally_equal(argument, object) {
+        return true;
+    }
+    match (root_identifier(argument), root_identifier(object)) {
+        (Some(argument_root), Some(object_root)) => {
+            argument_root == object_root && matches!(strip_parens(argument), Expr::Identifier(_))
+        }
+        _ => false,
+    }
+}
+
+fn block_invalidates_loop_bounds(block: &[Statement], variable: &str, object: &Expr) -> bool {
+    block
+        .iter()
+        .any(|statement| statement_invalidates_loop_bounds(statement, variable, object))
+}
+
+fn match_arms_invalidate_loop_bounds(arms: &[MatchArm], variable: &str, object: &Expr) -> bool {
+    arms.iter().any(|arm| {
+        arm.guard
+            .as_ref()
+            .is_some_and(|guard| expr_invalidates_loop_bounds(guard, variable, object))
+            || match &arm.body {
+                MatchArmBody::Expression(expr) => {
+                    expr_invalidates_loop_bounds(expr, variable, object)
+                }
+                MatchArmBody::Block(block) => {
+                    block_invalidates_loop_bounds(block, variable, object)
+                }
+            }
+    })
+}
+
+/// True when generating `body` inside a loop can break the loop-range bound
+/// facts (loop variable reassigned/shadowed, object reassigned, shadowed, or
+/// mutated through a length-changing method/call).
+fn statements_invalidate_loop_bounds(body: &[Statement], variable: &str, object: &Expr) -> bool {
+    block_invalidates_loop_bounds(body, variable, object)
+}
+
+fn statement_invalidates_loop_bounds(statement: &Statement, variable: &str, object: &Expr) -> bool {
+    match statement {
+        Statement::VarDecl { name, value, .. } => {
+            declared_name_invalidates(name, variable, object)
+                || value
+                    .as_ref()
+                    .is_some_and(|value| expr_invalidates_loop_bounds(value, variable, object))
+        }
+        Statement::LetDecl { name, value, .. } => {
+            declared_name_invalidates(name, variable, object)
+                || expr_invalidates_loop_bounds(value, variable, object)
+        }
+        Statement::Assignment { target, value } => {
+            target_assigns_variable(target, variable)
+                || target_invalidates_object(target, object)
+                || expr_invalidates_loop_bounds(value, variable, object)
+        }
+        Statement::Mutation { target, value, .. } => {
+            target_assigns_variable(target, variable)
+                || target_invalidates_object(target, object)
+                || value
+                    .as_ref()
+                    .is_some_and(|value| expr_invalidates_loop_bounds(value, variable, object))
+        }
+        Statement::Return(Some(expr))
+        | Statement::Put { expr, .. }
+        | Statement::Error(expr)
+        | Statement::Warn(expr)
+        | Statement::Info(expr)
+        | Statement::Expression(expr) => expr_invalidates_loop_bounds(expr, variable, object),
+        Statement::Return(None) | Statement::Break | Statement::Continue => false,
+        Statement::ForeignBlock { .. } => true,
+        Statement::If {
+            condition,
+            then_block,
+            else_block,
+            ..
+        } => {
+            expr_invalidates_loop_bounds(condition, variable, object)
+                || block_invalidates_loop_bounds(then_block, variable, object)
+                || else_block
+                    .as_ref()
+                    .is_some_and(|block| block_invalidates_loop_bounds(block, variable, object))
+        }
+        Statement::Match { scrutinee, arms } => {
+            expr_invalidates_loop_bounds(scrutinee, variable, object)
+                || match_arms_invalidate_loop_bounds(arms, variable, object)
+        }
+        Statement::Block(body) => block_invalidates_loop_bounds(body, variable, object),
+        Statement::NestedFunction(function) => {
+            block_invalidates_loop_bounds(&function.body, variable, object)
+        }
+    }
+}
+
+fn get_invalidates_loop_bounds(get: &GetExpr, variable: &str, object: &Expr) -> bool {
+    get.prompt
+        .as_ref()
+        .is_some_and(|expr| expr_invalidates_loop_bounds(expr, variable, object))
+        || get
+            .source
+            .as_ref()
+            .is_some_and(|expr| expr_invalidates_loop_bounds(expr, variable, object))
+        || get.flags.iter().any(|flag| match flag {
+            GetFlag::Timeout(expr)
+            | GetFlag::Default(expr)
+            | GetFlag::Mask(expr)
+            | GetFlag::Until(expr)
+            | GetFlag::Bytes(expr) => expr_invalidates_loop_bounds(expr, variable, object),
+            GetFlag::As(_) => false,
+        })
+        || get.with_clause.as_ref().is_some_and(|clause| match clause {
+            WithClause::Validate(expr)
+            | WithClause::Complete(expr)
+            | WithClause::Encoding(expr) => expr_invalidates_loop_bounds(expr, variable, object),
+        })
+}
+
+fn expr_invalidates_loop_bounds(expr: &Expr, variable: &str, object: &Expr) -> bool {
+    match expr {
+        Expr::Literal(_) | Expr::Identifier(_) => false,
+        Expr::BinaryOp { left, right, .. }
+        | Expr::Range {
+            start: left,
+            end: right,
+            ..
+        } => {
+            expr_invalidates_loop_bounds(left, variable, object)
+                || expr_invalidates_loop_bounds(right, variable, object)
+        }
+        Expr::UnaryOp { expr, .. }
+        | Expr::Parenthesized(expr)
+        | Expr::Try(expr)
+        | Expr::As { expr, .. } => expr_invalidates_loop_bounds(expr, variable, object),
+        Expr::Call { func, args } => {
+            args.iter()
+                .any(|argument| argument_invalidates_object(argument, object))
+                || expr_invalidates_loop_bounds(func, variable, object)
+                || args
+                    .iter()
+                    .any(|argument| expr_invalidates_loop_bounds(argument, variable, object))
+        }
+        Expr::MethodCall {
+            object: receiver,
+            args,
+            ..
+        } => {
+            receiver_invalidates_object(receiver, object)
+                || expr_invalidates_loop_bounds(receiver, variable, object)
+                || args
+                    .iter()
+                    .any(|argument| expr_invalidates_loop_bounds(argument, variable, object))
+        }
+        Expr::Index {
+            object: inner,
+            index,
+        } => {
+            expr_invalidates_loop_bounds(inner, variable, object)
+                || expr_invalidates_loop_bounds(index, variable, object)
+        }
+        Expr::FieldAccess { object: inner, .. } | Expr::TupleIndex { object: inner, .. } => {
+            expr_invalidates_loop_bounds(inner, variable, object)
+        }
+        Expr::If {
+            condition,
+            then_block,
+            else_block,
+        } => {
+            expr_invalidates_loop_bounds(condition, variable, object)
+                || block_invalidates_loop_bounds(then_block, variable, object)
+                || else_block
+                    .as_ref()
+                    .is_some_and(|block| block_invalidates_loop_bounds(block, variable, object))
+        }
+        Expr::Match { scrutinee, arms } => {
+            expr_invalidates_loop_bounds(scrutinee, variable, object)
+                || match_arms_invalidate_loop_bounds(arms, variable, object)
+        }
+        Expr::Closure { params, body } => {
+            params
+                .iter()
+                .any(|param| declared_name_invalidates(&param.name, variable, object))
+                || expr_invalidates_loop_bounds(body, variable, object)
+        }
+        Expr::Array(items) | Expr::Tuple(items) => items
+            .iter()
+            .any(|item| expr_invalidates_loop_bounds(item, variable, object)),
+        Expr::Struct { fields, .. } => fields
+            .iter()
+            .any(|(_, value)| expr_invalidates_loop_bounds(value, variable, object)),
+        Expr::Enum { data, .. } => data.as_ref().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| expr_invalidates_loop_bounds(item, variable, object))
+        }),
+        Expr::LoopRange {
+            variable: inner_variable,
+            ranges,
+            body,
+        } => {
+            declared_name_invalidates(inner_variable, variable, object)
+                || ranges.iter().any(|part| match part {
+                    LoopRangePart::Range {
+                        start, end, step, ..
+                    } => {
+                        expr_invalidates_loop_bounds(start, variable, object)
+                            || expr_invalidates_loop_bounds(end, variable, object)
+                            || step.as_ref().is_some_and(|step| {
+                                expr_invalidates_loop_bounds(step, variable, object)
+                            })
+                    }
+                    LoopRangePart::Value(value) => {
+                        expr_invalidates_loop_bounds(value, variable, object)
+                    }
+                })
+                || block_invalidates_loop_bounds(body, variable, object)
+        }
+        Expr::ForLoop {
+            variable: inner_variable,
+            iterable,
+            body,
+        } => {
+            declared_name_invalidates(inner_variable, variable, object)
+                || expr_invalidates_loop_bounds(iterable, variable, object)
+                || block_invalidates_loop_bounds(body, variable, object)
+        }
+        Expr::InfiniteLoop(body) | Expr::UnsafeBlock(body) => {
+            block_invalidates_loop_bounds(body, variable, object)
+        }
+        Expr::WhileLoop { condition, body } => {
+            expr_invalidates_loop_bounds(condition, variable, object)
+                || block_invalidates_loop_bounds(body, variable, object)
+        }
+        Expr::Get(get) => get_invalidates_loop_bounds(get, variable, object),
+    }
+}
+
 /// Generates Rust source from an intermediate representation program.
 pub struct IntermediateRepresentationCodeGen {
     indent: usize,
@@ -182,6 +727,12 @@ pub struct IntermediateRepresentationCodeGen {
     /// Source byte offset of the statement currently being emitted, when
     /// known.  Set by the emit loops around `gen_statement`.
     active_statement_offset: Option<usize>,
+    /// Stack of `requires` clauses for the function bodies currently being
+    /// generated.  The top scope drives unchecked indexing lowering.
+    active_requires: RefCell<Vec<Vec<Expr>>>,
+    /// Stack of bound-fact conjunct scopes proven by enclosing loop ranges.
+    /// Each scope carries its own lower and upper bound facts.
+    active_loop_facts: RefCell<Vec<Vec<Expr>>>,
 }
 
 impl IntermediateRepresentationCodeGen {
@@ -216,6 +767,135 @@ impl IntermediateRepresentationCodeGen {
             current_line: 1,
             statement_locations: Vec::new(),
             active_statement_offset: None,
+            active_requires: RefCell::new(Vec::new()),
+            active_loop_facts: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// True when the active function's `requires` clauses or an enclosing
+    /// loop range prove that `object[index]` is in bounds.
+    fn index_is_proven_in_bounds(&self, object: &Expr, index: &Expr) -> bool {
+        {
+            let active = self.active_requires.borrow();
+            if let Some(clauses) = active.last() {
+                if clauses_prove_index_in_bounds(clauses, object, index) {
+                    return true;
+                }
+            }
+        }
+        self.active_loop_facts.borrow().iter().any(|conjuncts| {
+            conjuncts
+                .iter()
+                .any(|conjunct| proves_non_negative(conjunct, index))
+                && conjuncts
+                    .iter()
+                    .any(|conjunct| proves_upper_bound(conjunct, object, index))
+        })
+    }
+
+    /// Build the lower/upper bound facts proven inside a single-range,
+    /// no-step loop over `start..end`, but only when the body cannot
+    /// invalidate them.
+    fn loop_range_bounds_facts(
+        &self,
+        variable: &str,
+        start: &Expr,
+        end: &Expr,
+        body: &[Statement],
+    ) -> Option<Vec<Expr>> {
+        if !literal_int(start).is_some_and(|value| value >= 0) {
+            return None;
+        }
+        let object = len_minus_one_object(end)?;
+        if statements_invalidate_loop_bounds(body, variable, object) {
+            return None;
+        }
+        let lower = Expr::BinaryOp {
+            op: BinaryOp::GtEq,
+            left: Box::new(Expr::Identifier(variable.to_string())),
+            right: Box::new(Expr::Literal(Literal::Int("0".to_string()))),
+        };
+        let upper = Expr::BinaryOp {
+            op: BinaryOp::LtEq,
+            left: Box::new(Expr::Identifier(variable.to_string())),
+            right: Box::new(end.clone()),
+        };
+        Some(vec![lower, upper])
+    }
+
+    /// Lower `arr[idx] = arr[idx] <bitop> rhs` to the compound assignment
+    /// `arr[idx] <bitop>= rhs` when `arr[idx]` is side-effect free. The
+    /// compound form evaluates the index once and needs one bounds check
+    /// instead of two, which matters for the bit-sieve inner loop. Only
+    /// bitwise operators qualify: they cannot panic on overflow, so the
+    /// wrapping semantics of arithmetic assignments stay untouched.
+    fn compound_index_assignment(
+        &self,
+        target: &Expr,
+        value: &Expr,
+    ) -> Result<Option<String>, String> {
+        let Expr::Index { object, .. } = target else {
+            return Ok(None);
+        };
+        if self.is_string_expr(object) || self.is_map_expr(object) {
+            return Ok(None);
+        }
+        if !expr_is_side_effect_free(target) {
+            return Ok(None);
+        }
+        let Expr::BinaryOp { op, left, right } = value else {
+            return Ok(None);
+        };
+        let compound = match op {
+            BinaryOp::BitAnd => "&=",
+            BinaryOp::BitOr => "|=",
+            BinaryOp::BitXor => "^=",
+            _ => return Ok(None),
+        };
+        if !exprs_structurally_equal(left, target) {
+            return Ok(None);
+        }
+        let previous_power_i64 = self.power_i64_context.replace(self.is_int64_expr(target));
+        let lvalue = self.gen_lvalue(target);
+        let rhs = if self.is_u64_expr(left) || self.is_u64_expr(right) {
+            self.gen_u64_operand(right)
+        } else if self.is_int64_expr(left) || self.is_int64_expr(right) {
+            self.gen_expr(right)
+                .map(|rendered| format!("({}) as i64", rendered))
+        } else {
+            self.gen_expr(right)
+        };
+        self.power_i64_context.set(previous_power_i64);
+        Ok(Some(format!("{} {} {};", lvalue?, compound, rhs?)))
+    }
+
+    /// Render an assignment target, using unchecked writes for indexes the
+    /// active `requires` clauses prove in bounds.
+    fn gen_lvalue(&self, expr: &Expr) -> Result<String, String> {
+        match expr {
+            Expr::Index { object, index } => {
+                if self.is_string_expr(object) || self.is_map_expr(object) {
+                    return self.gen_expr(expr);
+                }
+                if self.index_is_proven_in_bounds(object, index) {
+                    let object_str = self.gen_expr(object)?;
+                    let index_str = self.gen_expr(index)?;
+                    Ok(format!(
+                        "(*unsafe {{ {}.get_unchecked_mut(({}) as usize) }})",
+                        object_str, index_str
+                    ))
+                } else {
+                    self.gen_expr(expr)
+                }
+            }
+            Expr::FieldAccess { object, field } => {
+                Ok(format!("{}.{}", self.gen_lvalue(object)?, field))
+            }
+            Expr::TupleIndex { object, index } => {
+                Ok(format!("{}.{}", self.gen_lvalue(object)?, index))
+            }
+            Expr::Parenthesized(inner) => Ok(format!("({})", self.gen_lvalue(inner)?)),
+            _ => self.gen_expr(expr),
         }
     }
 
@@ -567,11 +1247,27 @@ impl IntermediateRepresentationCodeGen {
             ret
         ))?;
         self.indent += 1;
+        // Emit entry contract assertions before activating the function's
+        // clauses, so the assertions' own index reads stay checked.
+        for condition in &function.requires {
+            let rendered = self.gen_expr(condition)?;
+            let message = format!(
+                "Poly contract violated in `{}`: requires `{}`",
+                function.name, rendered
+            )
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+            self.writeln(&format!("assert!({}, \"{}\");", rendered, message));
+        }
+        self.active_requires
+            .borrow_mut()
+            .push(function.requires.clone());
         for (statement, location) in function.body.iter().zip(function.body_locations.iter()) {
             self.active_statement_offset = location.map(|loc| loc.byte_offset);
             self.gen_statement(statement)?;
         }
         self.active_statement_offset = None;
+        self.active_requires.borrow_mut().pop();
         self.indent -= 1;
         self.writeln("}");
         self.returned_closure_names.borrow_mut().pop();
@@ -878,14 +1574,18 @@ impl IntermediateRepresentationCodeGen {
                         return Ok(());
                     }
                 }
+                if let Some(compound) = self.compound_index_assignment(target, value)? {
+                    self.writeln(&compound);
+                    return Ok(());
+                }
                 let previous_power_i64 = self.power_i64_context.replace(self.is_int64_expr(target));
-                let target_str = self.gen_expr(target);
+                let target_str = self.gen_lvalue(target);
                 let value_str = self.gen_expr(value);
                 self.power_i64_context.set(previous_power_i64);
                 self.writeln_fmt(format_args!("{} = {};", target_str?, value_str?))?;
             }
             Statement::Mutation { target, op, value } => {
-                let target_str = self.gen_expr(target)?;
+                let target_str = self.gen_lvalue(target)?;
                 // String append lowers to `String += &str` (borrowed amount);
                 // declared-i64 and vector targets keep plain `+=`. A u64
                 // target wraps at 64 bits via `wrapping_*` with the amount
@@ -1924,6 +2624,11 @@ impl IntermediateRepresentationCodeGen {
                         "{}.get(&{}).map(|v| v.clone()).unwrap_or_default()",
                         object_str, index_str
                     )
+                } else if self.index_is_proven_in_bounds(object, index) {
+                    format!(
+                        "(*unsafe {{ {}.get_unchecked(({}) as usize) }})",
+                        object_str, index_str
+                    )
                 } else {
                     format!("{}[({}) as usize]", object_str, index_str)
                 }
@@ -2818,6 +3523,7 @@ impl IntermediateRepresentationCodeGen {
         body: &[Statement],
     ) -> Result<String, String> {
         let mut result = String::with_capacity(128);
+        let mut loop_facts_pushed = false;
         if ranges.len() == 1 {
             match &ranges[0] {
                 LoopRangePart::Range {
@@ -2886,6 +3592,14 @@ impl IntermediateRepresentationCodeGen {
                     use std::fmt::Write;
                     writeln!(result, "for {} in {} {{", variable, iterator)
                         .map_err(|e| e.to_string())?;
+                    if step.is_none() {
+                        if let Some(facts) =
+                            self.loop_range_bounds_facts(variable, start, end, body)
+                        {
+                            self.active_loop_facts.borrow_mut().push(facts);
+                            loop_facts_pushed = true;
+                        }
+                    }
                 }
                 LoopRangePart::Value(value) => {
                     // Collection loops iterate by value (`iter().cloned()`) so
@@ -3014,6 +3728,9 @@ impl IntermediateRepresentationCodeGen {
                 .map_err(|e| e.to_string())?;
         }
         self.exit_scope();
+        if loop_facts_pushed {
+            self.active_loop_facts.borrow_mut().pop();
+        }
         result.push('}');
         Ok(result)
     }
@@ -3531,14 +4248,17 @@ impl IntermediateRepresentationCodeGen {
                         return Ok(out);
                     }
                 }
+                if let Some(compound) = self.compound_index_assignment(target, value)? {
+                    return Ok(compound);
+                }
                 let previous_power_i64 = self.power_i64_context.replace(self.is_int64_expr(target));
-                let rendered_target = self.gen_expr(target);
+                let rendered_target = self.gen_lvalue(target);
                 let rendered_value = self.gen_expr(value);
                 self.power_i64_context.set(previous_power_i64);
                 format!("{} = {};", rendered_target?, rendered_value?)
             }
             Statement::Mutation { target, op, value } => {
-                let target_str = self.gen_expr(target)?;
+                let target_str = self.gen_lvalue(target)?;
                 let amount = value
                     .as_ref()
                     .map(|value| self.gen_expr(value))
@@ -5366,6 +6086,46 @@ mod tests {
     }
 
     #[test]
+    fn indexed_bitwise_update_uses_compound_assignment() -> Result<(), Box<dyn std::error::Error>> {
+        // `xs[i / 2] := xs[i / 2] bitor bit` must evaluate the index once and
+        // use `|=`, not load/store the same slot twice with two bounds checks.
+        let rust = transpile(concat!(
+            "fn main()\n    var xs Vec<u64> := [0, 0]\n    var i i32 := 0\n",
+            "    var bit u64 := 1\n    xs[i / 2] := xs[i / 2] bitor bit\n",
+            "    xs[0] := xs[0] bitand bit\n    xs[1] := xs[1] xor bit\nend fn"
+        ));
+        assert!(
+            rust.contains("xs[(((i).wrapping_div(2_i32))) as usize] |= (bit) as u64;"),
+            "expected compound |= for side-effect-free index: {rust}"
+        );
+        assert!(
+            rust.contains("xs[(0) as usize] &= (bit) as u64;"),
+            "expected compound &=: {rust}"
+        );
+        assert!(
+            rust.contains("xs[(1) as usize] ^= (bit) as u64;"),
+            "expected compound ^=: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_bitwise_update_with_side_effect_index_is_not_merged(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // A side-effecting index must still be evaluated for both reads and
+        // writes, so it cannot become a compound assignment.
+        let rust = transpile(concat!(
+            "fn main()\n    var xs Vec<u64> := [0]\n    var stack Vec<i32> := [0]\n",
+            "    var bit u64 := 1\n    xs[stack.pop()] := xs[stack.pop()] bitor bit\nend fn"
+        ));
+        assert!(
+            !rust.contains("|="),
+            "side-effecting index must not be lowered to compound assignment: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn tuple_element_assignment_emits_rust_assignment() -> Result<(), Box<dyn std::error::Error>> {
         let rust = transpile(
             "fn main()\n    var pair := (10, true)\n    pair.0 := 99\n    pair.1 := false\nend fn",
@@ -5793,6 +6553,87 @@ mod tests {
         // above i32 range is as 64-bit as its decimal spelling (E3028).
         let rust = transpile("fn main()\n    var big i64 := 0x100000000\nend fn");
         assert!(rust.contains("= 4294967296_i64;"), "got: {rust}");
+        Ok(())
+    }
+
+    #[test]
+    fn loop_range_proves_index_in_bounds() -> Result<(), Box<dyn std::error::Error>> {
+        let rust = transpile(concat!(
+            "fn main()\n",
+            "    var arr Vec<i32> := [1, 2, 3]\n",
+            "    var sum i32 := 0\n",
+            "    loop i 0..arr.len() - 1\n",
+            "        sum := sum + arr[i]\n",
+            "    end loop\n",
+            "    put sum\n",
+            "end fn",
+        ));
+        assert!(
+            rust.contains("get_unchecked"),
+            "missing unchecked read: {rust}"
+        );
+        assert!(
+            !rust.contains("arr[(i) as usize]"),
+            "bounds check survived: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loop_range_mutated_index_keeps_bounds_check() -> Result<(), Box<dyn std::error::Error>> {
+        let rust = transpile(concat!(
+            "fn main()\n",
+            "    var arr Vec<i32> := [1, 2, 3]\n",
+            "    var sum i32 := 0\n",
+            "    loop i 0..arr.len() - 1\n",
+            "        i := i + 1\n",
+            "        sum := sum + arr[i]\n",
+            "    end loop\n",
+            "    put sum\n",
+            "end fn",
+        ));
+        assert!(
+            !rust.contains("get_unchecked"),
+            "mutated loop variable must keep bounds check: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loop_range_mutated_object_keeps_bounds_check() -> Result<(), Box<dyn std::error::Error>> {
+        let rust = transpile(concat!(
+            "fn main()\n",
+            "    var arr Vec<i32> := [1, 2, 3]\n",
+            "    var sum i32 := 0\n",
+            "    loop i 0..arr.len() - 1\n",
+            "        arr.push(4)\n",
+            "        sum := sum + arr[i]\n",
+            "    end loop\n",
+            "    put sum\n",
+            "end fn",
+        ));
+        assert!(
+            !rust.contains("get_unchecked"),
+            "mutated object must keep bounds check: {rust}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loop_range_shadowed_object_keeps_bounds_check() -> Result<(), Box<dyn std::error::Error>> {
+        let rust = transpile(concat!(
+            "fn main()\n",
+            "    var arr Vec<i32> := [1, 2, 3]\n",
+            "    loop i 0..arr.len() - 1\n",
+            "        var arr Vec<i32> := [1]\n",
+            "        put arr[i]\n",
+            "    end loop\n",
+            "end fn",
+        ));
+        assert!(
+            !rust.contains("get_unchecked"),
+            "shadowed object must keep bounds check: {rust}"
+        );
         Ok(())
     }
 }

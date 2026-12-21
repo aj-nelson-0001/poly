@@ -56,6 +56,9 @@ pub struct Function {
     pub params: Vec<Parameter>,
     pub return_type: Option<Type>,
     pub body: Vec<Statement>,
+    /// Preconditions from `requires { ... }`, emitted as asserts on entry and
+    /// used to drop Rust bounds checks they prove unnecessary.
+    pub requires: Vec<Expr>,
     /// Source byte offsets for `body`, element-for-element (see
     /// `Program::main_body_locations` for the desync guard).
     pub body_locations: Vec<Option<SourceLocation>>,

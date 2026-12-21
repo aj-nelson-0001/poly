@@ -1251,11 +1251,10 @@ fn cargo_manifest(
 
     format!(
         concat!(
-            "[package]\nname = \"{}\"\nversion = \"{}\"\nedition = \"2021\"\n\n# Generated projects defau",
-            "lt to optimized builds: Poly programs are\n# typically run through `cargo run --release`-sha",
-            "ped workflows and the\n# generated code has no debug-specific requirements. An explicit prof",
-            "ile\n# keeps `cargo run` fast without depending on the caller to pass --release.\n[profile.r",
-            "elease]\nopt-level = 3\n\n[dependencies]\n{}\n[workspace]\n",
+            "[package]\nname = \"{}\"\nversion = \"{}\"\nedition = \"2021\"\n\n# Generated projects are built and run in the dev profile by the `poly` CLI,",
+            "\n# so optimize that profile directly. Poly arithmetic wraps by definition,\n# so overflow checks are",
+            " not needed.\n[profile.dev]\nopt-level = 3\noverflow-checks = false\n\n[profile.release]\n",
+            "opt-level = 3\n\n[dependencies]\n{}\n[workspace]\n",
         ),
         package_name,
         env!("CARGO_PKG_VERSION"),
@@ -2499,6 +2498,9 @@ mod tests {
         assert!(!synchronous.contains("tokio"));
         assert!(!synchronous.contains("rusqlite"));
         assert!(synchronous.contains("[workspace]"));
+        assert!(synchronous.contains("[profile.dev]"));
+        assert!(synchronous.contains("opt-level = 3"));
+        assert!(synchronous.contains("overflow-checks = false"));
 
         let asynchronous = cargo_manifest("demo", true, false, &[]);
         assert!(asynchronous.contains("tokio = { version = \"1\""));

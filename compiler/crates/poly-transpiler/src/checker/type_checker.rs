@@ -659,6 +659,14 @@ impl TypeChecker {
                 );
             }
         }
+        for requires in &function.requires {
+            let condition_type = self.check_expression(requires);
+            self.require_compatible(
+                &condition_type,
+                &PolyType::Bool,
+                format!("requires clause in `{}`", function.name),
+            );
+        }
         self.return_types.push(signature.return_type.clone());
         if let Some(body) = &function.body {
             for statement in body {

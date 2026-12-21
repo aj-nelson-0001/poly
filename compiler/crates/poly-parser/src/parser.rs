@@ -1234,6 +1234,8 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        // Optional `requires { <bool expr> }` clauses before the body.
+        let requires = self.parse_requires_clauses()?;
         // The body can be brace-delimited, an explicit `end fn`, absent at EOF,
         // or the ordinary `... end fn` form.
         let body = if self.peek() == &TokenKind::LBrace {
@@ -1261,9 +1263,36 @@ impl<'a> Parser<'a> {
             params,
             return_type,
             body,
+            requires,
             is_async,
             generics,
         })
+    }
+
+    /// Parse zero or more `requires { <expr> }` clauses. `requires` stays a
+    /// contextual identifier, so code that already uses the name still parses;
+    /// only `requires` followed by `{` starts a clause here.
+    fn parse_requires_clauses(&mut self) -> Result<Vec<Expression>, ParseError> {
+        let mut clauses = Vec::new();
+        loop {
+            let is_requires = matches!(
+                self.peek(),
+                TokenKind::Identifier(word) if word == "requires"
+            );
+            let followed_by_brace = matches!(
+                self.tokens.get(self.pos + 1).map(|token| &token.kind),
+                Some(TokenKind::LBrace)
+            );
+            if !is_requires || !followed_by_brace {
+                break;
+            }
+            self.advance(); // `requires`
+            self.advance(); // `{`
+            let condition = self.parse_expression()?;
+            self.expect(&TokenKind::RBrace)?;
+            clauses.push(condition);
+        }
+        Ok(clauses)
     }
 
     /// Parse generic parameter lists such as `<T: Bound1 + Bound2, U>` used by
@@ -1514,6 +1543,7 @@ impl<'a> Parser<'a> {
                 params,
                 return_type,
                 body: None,
+                requires: Vec::new(),
                 is_async,
                 generics: Vec::new(),
             });
@@ -1556,6 +1586,7 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
+            let requires = self.parse_requires_clauses()?;
             // Parse method body
             let body = if self.peek() == &TokenKind::LBrace {
                 self.advance();
@@ -1577,6 +1608,7 @@ impl<'a> Parser<'a> {
                 params,
                 return_type,
                 body,
+                requires,
                 is_async,
                 generics: Vec::new(),
             });
@@ -4071,6 +4103,11 @@ fn substitute_statement(
                         .map(|statement| substitute_spanned_statement(statement, substitutions))
                         .collect()
                 }),
+                requires: declaration
+                    .requires
+                    .iter()
+                    .map(|expr| substitute_expression(expr, substitutions))
+                    .collect(),
                 is_async: declaration.is_async,
                 generics: declaration.generics.clone(),
             })
@@ -4186,6 +4223,11 @@ fn substitute_function(
                 .map(|statement| substitute_spanned_statement(statement, substitutions))
                 .collect()
         }),
+        requires: function
+            .requires
+            .iter()
+            .map(|expr| substitute_expression(expr, substitutions))
+            .collect(),
         is_async: function.is_async,
         generics: function.generics.clone(),
     }

@@ -178,6 +178,16 @@ fn arrays_accumulate_in_a_loop() -> Result<(), String> {
 }
 
 #[test]
+fn array_stores_in_a_loop() -> Result<(), String> {
+    let source = program(
+        "var data Vec<i32> := [5, 5, 5, 5]\nvar i i32 := 0\nwhile i < 4\ndata[i] := i\ni := i + 1\nend while\ni := 0\nwhile i < 4\nput data[i]\ni := i + 1\nend while",
+    );
+    let output = run(&source, "")?;
+    assert_eq!(output, "0\n1\n2\n3\n");
+    Ok(())
+}
+
+#[test]
 fn array_size_mismatch_is_rejected() -> Result<(), String> {
     let error = build(&program("var a [i32; 2] := [1, 2, 3]"))
         .err()

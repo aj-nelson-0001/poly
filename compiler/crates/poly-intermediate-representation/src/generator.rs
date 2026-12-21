@@ -136,6 +136,11 @@ fn gen_function(function: &ast::FunctionDecl) -> Result<Function, String> {
             })
             .transpose()?
             .unwrap_or_default(),
+        requires: function
+            .requires
+            .iter()
+            .map(gen_expr)
+            .collect::<Result<Vec<_>, String>>()?,
         body_locations,
         is_async: function.is_async,
         generics: function.generics.iter().map(gen_generic_param).collect(),

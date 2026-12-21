@@ -114,6 +114,7 @@ struct Generator {
     next_label: u32,
     next_const: u32,
     consts: HashMap<i64, String>,
+    const_values: HashMap<String, i64>,
     scopes: Vec<HashMap<String, Binding>>,
     loops: Vec<LoopContext>,
     functions: HashMap<String, FunctionDecl>,
@@ -132,6 +133,7 @@ impl Generator {
             next_label: 0,
             next_const: 0,
             consts: HashMap::new(),
+            const_values: HashMap::new(),
             scopes: Vec::new(),
             loops: Vec::new(),
             functions: HashMap::new(),
@@ -230,6 +232,7 @@ impl Generator {
         self.next_const += 1;
         self.data.push(format!("{name}: .word {value}"));
         self.consts.insert(value, name.clone());
+        self.const_values.insert(name.clone(), value);
         name
     }
 
@@ -290,35 +293,28 @@ impl Generator {
         self.mark(&skip);
     }
 
-    /// Branch to `label` when `cell >= 0`.
-    fn branch_ge(&mut self, cell: &str, label: &str) {
-        let skip = self.new_label("ge");
-        self.branch_le(cell, &skip);
-        self.jump(label);
-        self.mark(&skip);
-    }
-
-    /// Branch to `label` when `cell < 0`.
-    fn branch_lt(&mut self, cell: &str, label: &str) {
-        let negated = self.fresh_cell();
-        self.neg(&negated, cell);
-        self.branch_gt(&negated, label);
-    }
-
     // ------------------------------------------------------------------
     // Cell helpers
     // ------------------------------------------------------------------
 
-    fn is_zero_const(&self, cell: &str) -> bool {
-        self.consts.get(&0).map(|zero| zero == cell).unwrap_or(false)
+    fn const_value(&self, cell: &str) -> Option<i64> {
+        self.const_values.get(cell).copied()
+    }
+
+    fn copy_const(&mut self, dst: &str, value: i64) {
+        self.clear(dst);
+        if value != 0 {
+            let negated = self.const_cell(value.wrapping_neg());
+            self.emit2(&negated, dst);
+        }
     }
 
     fn copy(&mut self, dst: &str, src: &str) {
         if dst == src {
             return;
         }
-        if self.is_zero_const(src) {
-            self.clear(dst);
+        if let Some(value) = self.const_value(src) {
+            self.copy_const(dst, value);
             return;
         }
         self.clear(dst);
@@ -328,7 +324,19 @@ impl Generator {
         self.emit2(&temp, dst);
     }
 
+    fn copy_cost(&self, src: &str) -> u32 {
+        match self.const_value(src) {
+            Some(0) => 1,
+            Some(_) => 2,
+            None => 4,
+        }
+    }
+
     fn neg(&mut self, dst: &str, src: &str) {
+        if let Some(value) = self.const_value(src) {
+            self.copy_const(dst, value.wrapping_neg());
+            return;
+        }
         self.clear(dst);
         self.emit2(src, dst);
     }
@@ -341,12 +349,18 @@ impl Generator {
 
     /// `dst = left + right`; `dst` must be fresh.
     fn add(&mut self, dst: &str, left: &str, right: &str) {
-        if self.is_zero_const(left) {
-            self.copy(dst, right);
+        if let (Some(l), Some(r)) = (self.const_value(left), self.const_value(right)) {
+            self.copy_const(dst, l.wrapping_add(r));
             return;
         }
-        if self.is_zero_const(right) {
+        if let Some(value) = self.const_value(left) {
+            self.copy(dst, right);
+            self.add_const(dst, value);
+            return;
+        }
+        if let Some(value) = self.const_value(right) {
             self.copy(dst, left);
+            self.add_const(dst, value);
             return;
         }
         self.clear(dst);
@@ -359,15 +373,49 @@ impl Generator {
 
     /// `dst = left - right`; `dst` must be fresh.
     fn sub(&mut self, dst: &str, left: &str, right: &str) {
-        self.copy(dst, left);
-        if !self.is_zero_const(right) {
+        if let (Some(l), Some(r)) = (self.const_value(left), self.const_value(right)) {
+            self.copy_const(dst, l.wrapping_sub(r));
+            return;
+        }
+        if let Some(r) = self.const_value(right) {
+            if r == 0 {
+                self.copy(dst, left);
+            } else {
+                self.copy(dst, left);
+                self.emit2(right, dst);
+            }
+            return;
+        }
+        if let Some(l) = self.const_value(left) {
+            self.clear(dst);
             self.emit2(right, dst);
+            self.add_const(dst, l);
+            return;
+        }
+        self.copy(dst, left);
+        self.emit2(right, dst);
+    }
+
+    fn sub_cost(&self, left: &str, right: &str) -> u32 {
+        match (self.const_value(left), self.const_value(right)) {
+            (Some(l), Some(r)) => {
+                if l == r {
+                    1
+                } else {
+                    2
+                }
+            }
+            (Some(0), None) => 2,
+            (Some(_), None) => 3,
+            (None, Some(0)) => self.copy_cost(left),
+            (None, Some(_)) => self.copy_cost(left) + 1,
+            (None, None) => self.copy_cost(left) + 1,
         }
     }
 
     /// `cell -= value`.
     fn sub_into(&mut self, cell: &str, value: &str) {
-        if self.is_zero_const(value) {
+        if self.const_value(value) == Some(0) {
             return;
         }
         self.emit2(value, cell);
@@ -375,7 +423,8 @@ impl Generator {
 
     /// `cell += value`.
     fn add_into(&mut self, cell: &str, value: &str) {
-        if self.is_zero_const(value) {
+        if let Some(v) = self.const_value(value) {
+            self.add_const(cell, v);
             return;
         }
         let temp = self.fresh_cell();
@@ -399,198 +448,694 @@ impl Generator {
         self.emit2(&minus_one, dst);
     }
 
-    fn not(&mut self, dst: &str, src: &str) {
-        self.set_true(dst);
-        self.emit2(src, dst);
-    }
-
     /// Normalize a value to 0 or 1.
     fn truthy(&mut self, dst: &str, src: &str) {
-        let positive = self.new_label("truthy");
-        let done = self.new_label("truthy_done");
-        self.branch_gt(src, &positive);
+        if let Some(value) = self.const_value(src) {
+            if value > 0 {
+                self.set_true(dst);
+            } else {
+                self.clear(dst);
+            }
+            return;
+        }
+        let done = self.new_label("truthy");
         self.clear(dst);
-        self.jump(&done);
-        self.mark(&positive);
-        self.set_true(dst);
+        self.branch_le(src, &done);
+        self.add_const(dst, 1);
         self.mark(&done);
     }
 
     fn and(&mut self, dst: &str, left: &str, right: &str) {
-        self.copy(dst, left);
+        if let (Some(l), Some(r)) = (self.const_value(left), self.const_value(right)) {
+            if l != 0 && r != 0 {
+                self.set_true(dst);
+            } else {
+                self.clear(dst);
+            }
+            return;
+        }
+        if let Some(l) = self.const_value(left) {
+            if l == 0 {
+                self.clear(dst);
+            } else {
+                self.copy(dst, right);
+            }
+            return;
+        }
+        if let Some(r) = self.const_value(right) {
+            if r == 0 {
+                self.clear(dst);
+            } else {
+                self.copy(dst, left);
+            }
+            return;
+        }
         let done = self.new_label("and");
-        self.branch_le(dst, &done);
-        self.copy(dst, right);
+        self.clear(dst);
+        self.branch_le(left, &done);
+        self.branch_le(right, &done);
+        self.add_const(dst, 1);
         self.mark(&done);
     }
 
     fn or(&mut self, dst: &str, left: &str, right: &str) {
-        self.copy(dst, left);
+        if let (Some(l), Some(r)) = (self.const_value(left), self.const_value(right)) {
+            if l != 0 || r != 0 {
+                self.set_true(dst);
+            } else {
+                self.clear(dst);
+            }
+            return;
+        }
+        if let Some(l) = self.const_value(left) {
+            if l != 0 {
+                self.set_true(dst);
+            } else {
+                self.copy(dst, right);
+            }
+            return;
+        }
+        if let Some(r) = self.const_value(right) {
+            if r != 0 {
+                self.set_true(dst);
+            } else {
+                self.copy(dst, left);
+            }
+            return;
+        }
         let done = self.new_label("or");
-        self.branch_gt(dst, &done);
-        self.copy(dst, right);
+        let yes = self.new_label("or_yes");
+        self.clear(dst);
+        self.branch_gt(left, &yes);
+        self.branch_le(right, &done);
+        self.mark(&yes);
+        self.add_const(dst, 1);
         self.mark(&done);
     }
 
-    /// `dst = (src <= 0) ? 1 : 0`.
-    fn truthy_le(&mut self, dst: &str, src: &str) {
-        let yes = self.new_label("le");
-        let done = self.new_label("le_done");
-        self.branch_le(src, &yes);
-        self.clear(dst);
-        self.jump(&done);
-        self.mark(&yes);
-        self.set_true(dst);
-        self.mark(&done);
+    fn branch_if_positive(&mut self, cell: &str, label: &str) {
+        if let Some(value) = self.const_value(cell) {
+            if value > 0 {
+                self.jump(label);
+            }
+            return;
+        }
+        self.branch_gt(cell, label);
+    }
+
+    fn branch_if_not_positive(&mut self, cell: &str, label: &str) {
+        if let Some(value) = self.const_value(cell) {
+            if value <= 0 {
+                self.jump(label);
+            }
+            return;
+        }
+        self.branch_le(cell, label);
     }
 
     // ------------------------------------------------------------------
     // Comparisons (results are 0/1 booleans)
     // ------------------------------------------------------------------
 
-    fn cmp_le(&mut self, dst: &str, left: &str, right: &str) {
-        let diff = self.fresh_cell();
-        self.sub(&diff, left, right);
-        self.truthy_le(dst, &diff);
+    fn branch_fresh(&mut self, pred: Pred, d: &str, label: &str) {
+        let zero = self.const_cell(0);
+        match pred {
+            Pred::Le => self.emit3(&zero, d, label),
+            Pred::Gt => {
+                let skip = self.new_label("gt");
+                self.emit3(&zero, d, &skip);
+                self.jump(label);
+                self.mark(&skip);
+            }
+            Pred::Lt => {
+                self.add_const(d, 1);
+                self.emit3(&zero, d, label);
+            }
+            Pred::Ge => {
+                let skip = self.new_label("ge");
+                self.add_const(d, 1);
+                self.emit3(&zero, d, &skip);
+                self.jump(label);
+                self.mark(&skip);
+            }
+            Pred::Eq => {
+                let notpos = self.new_label("eq_np");
+                let done = self.new_label("eq_done");
+                self.emit3(&zero, d, &notpos);
+                self.jump(&done);
+                self.mark(&notpos);
+                self.add_const(d, 1);
+                self.emit3(&zero, d, &done);
+                self.jump(label);
+                self.mark(&done);
+            }
+            Pred::Ne => {
+                let notpos = self.new_label("ne_np");
+                self.emit3(&zero, d, &notpos);
+                self.jump(label);
+                self.mark(&notpos);
+                self.add_const(d, 1);
+                self.emit3(&zero, d, label);
+            }
+        }
     }
 
-    fn cmp_lt(&mut self, dst: &str, left: &str, right: &str) {
-        let le = self.fresh_cell();
-        self.cmp_le(&le, right, left);
-        self.not(dst, &le);
+    fn set_pred(&mut self, dst: &str, pred: Pred, d: &str) {
+        let zero = self.const_cell(0);
+        let done = self.new_label("setp");
+        match pred {
+            Pred::Le => {
+                let yes = self.new_label("setp_yes");
+                self.clear(dst);
+                self.emit3(&zero, d, &yes);
+                self.jump(&done);
+                self.mark(&yes);
+                self.add_const(dst, 1);
+                self.mark(&done);
+            }
+            Pred::Gt => {
+                self.clear(dst);
+                self.emit3(&zero, d, &done);
+                self.add_const(dst, 1);
+                self.mark(&done);
+            }
+            Pred::Lt => {
+                self.add_const(d, 1);
+                let yes = self.new_label("setp_yes");
+                self.clear(dst);
+                self.emit3(&zero, d, &yes);
+                self.jump(&done);
+                self.mark(&yes);
+                self.add_const(dst, 1);
+                self.mark(&done);
+            }
+            Pred::Ge => {
+                self.add_const(d, 1);
+                self.clear(dst);
+                self.emit3(&zero, d, &done);
+                self.add_const(dst, 1);
+                self.mark(&done);
+            }
+            Pred::Eq => {
+                let notpos = self.new_label("setp_np");
+                self.clear(dst);
+                self.emit3(&zero, d, &notpos);
+                self.jump(&done);
+                self.mark(&notpos);
+                self.add_const(d, 1);
+                self.emit3(&zero, d, &done);
+                self.add_const(dst, 1);
+                self.mark(&done);
+            }
+            Pred::Ne => {
+                let notpos = self.new_label("setp_np");
+                let yes = self.new_label("setp_yes");
+                self.clear(dst);
+                self.emit3(&zero, d, &notpos);
+                self.add_const(dst, 1);
+                self.jump(&done);
+                self.mark(&notpos);
+                self.add_const(d, 1);
+                self.emit3(&zero, d, &yes);
+                self.jump(&done);
+                self.mark(&yes);
+                self.add_const(dst, 1);
+                self.mark(&done);
+            }
+        }
     }
 
-    fn cmp_gt(&mut self, dst: &str, left: &str, right: &str) {
-        let le = self.fresh_cell();
-        self.cmp_le(&le, left, right);
-        self.not(dst, &le);
+    /// Branch to `label` when `left op right` equals `want_true`.
+    fn branch_cells(
+        &mut self,
+        op: &BinaryOp,
+        left: &str,
+        right: &str,
+        label: &str,
+        want_true: bool,
+    ) {
+        if let (Some(l), Some(r)) = (self.const_value(left), self.const_value(right)) {
+            if const_compare(op, l, r) == want_true {
+                self.jump(label);
+            }
+            return;
+        }
+        let pred_lr = predicate_for(op, want_true);
+        let pred_rl = mirror_pred(pred_lr);
+        let cost_lr = self.sub_cost(left, right) + pred_cost(pred_lr);
+        let cost_rl = self.sub_cost(right, left) + pred_cost(pred_rl);
+        let d = self.fresh_cell();
+        if cost_lr <= cost_rl {
+            self.sub(&d, left, right);
+            self.branch_fresh(pred_lr, &d, label);
+        } else {
+            self.sub(&d, right, left);
+            self.branch_fresh(pred_rl, &d, label);
+        }
     }
 
-    fn cmp_ge(&mut self, dst: &str, left: &str, right: &str) {
-        self.cmp_le(dst, right, left);
+    /// `dst = (left op right) ? 1 : 0`; `dst` must be fresh.
+    fn compare_cells(&mut self, dst: &str, op: &BinaryOp, left: &str, right: &str) {
+        if let (Some(l), Some(r)) = (self.const_value(left), self.const_value(right)) {
+            if const_compare(op, l, r) {
+                self.set_true(dst);
+            } else {
+                self.clear(dst);
+            }
+            return;
+        }
+        let pred_lr = predicate_for(op, true);
+        let pred_rl = mirror_pred(pred_lr);
+        let cost_lr = self.sub_cost(left, right) + pred_cost(pred_lr);
+        let cost_rl = self.sub_cost(right, left) + pred_cost(pred_rl);
+        let d = self.fresh_cell();
+        if cost_lr <= cost_rl {
+            self.sub(&d, left, right);
+            self.set_pred(dst, pred_lr, &d);
+        } else {
+            self.sub(&d, right, left);
+            self.set_pred(dst, pred_rl, &d);
+        }
     }
 
-    fn cmp_eq(&mut self, dst: &str, left: &str, right: &str) {
-        let a = self.fresh_cell();
-        let b = self.fresh_cell();
-        self.cmp_le(&a, left, right);
-        self.cmp_le(&b, right, left);
-        self.and(dst, &a, &b);
+    /// Branch to `label` when the truth value of `condition` is `want_true`.
+    fn branch_when(
+        &mut self,
+        condition: &Expression,
+        label: &str,
+        want_true: bool,
+        what: &str,
+    ) -> Result<(), String> {
+        match condition {
+            Expression::Parenthesized(inner) => self.branch_when(inner, label, want_true, what),
+            Expression::BoolLiteral(value) => {
+                if *value == want_true {
+                    self.jump(label);
+                }
+                Ok(())
+            }
+            Expression::UnaryOp { op, expr } if matches!(op, &UnaryOp::Not) => {
+                self.branch_when(expr, label, !want_true, what)
+            }
+            Expression::BinaryOp { op, left, right } if is_comparison(op) => {
+                let left = self.expr(left)?.into_cell("left operand")?.0;
+                let right = self.expr(right)?.into_cell("right operand")?.0;
+                self.branch_cells(op, &left, &right, label, want_true);
+                Ok(())
+            }
+            Expression::BinaryOp { op, left, right }
+                if matches!(op, &BinaryOp::And | &BinaryOp::Or) =>
+            {
+                let is_and = matches!(op, &BinaryOp::And);
+                let left = self.expr(left)?.into_cell("left operand")?.0;
+                let right = self.expr(right)?.into_cell("right operand")?.0;
+                self.branch_truth_cells(is_and, &left, &right, label, want_true);
+                Ok(())
+            }
+            other => {
+                let cell = self.expr(other)?.into_cell(what)?.0;
+                if want_true {
+                    self.branch_if_positive(&cell, label);
+                } else {
+                    self.branch_if_not_positive(&cell, label);
+                }
+                Ok(())
+            }
+        }
     }
 
-    fn cmp_ne(&mut self, dst: &str, left: &str, right: &str) {
-        let eq = self.fresh_cell();
-        self.cmp_eq(&eq, left, right);
-        self.not(dst, &eq);
+    /// Branch on a boolean combination of two already evaluated cells.
+    fn branch_truth_cells(
+        &mut self,
+        and: bool,
+        left: &str,
+        right: &str,
+        label: &str,
+        want_true: bool,
+    ) {
+        let l = self.const_value(left);
+        let r = self.const_value(right);
+        if and {
+            if want_true {
+                match l {
+                    Some(v) if v <= 0 => return,
+                    Some(_) => {
+                        self.branch_if_positive(right, label);
+                        return;
+                    }
+                    None => {}
+                }
+                match r {
+                    Some(v) if v <= 0 => return,
+                    Some(_) => {
+                        self.branch_if_positive(left, label);
+                        return;
+                    }
+                    None => {}
+                }
+                let skip = self.new_label("and_skip");
+                self.branch_if_not_positive(left, &skip);
+                self.branch_if_not_positive(right, &skip);
+                self.jump(label);
+                self.mark(&skip);
+            } else {
+                match l {
+                    Some(v) if v <= 0 => {
+                        self.jump(label);
+                        return;
+                    }
+                    Some(_) => {
+                        self.branch_if_not_positive(right, label);
+                        return;
+                    }
+                    None => {}
+                }
+                match r {
+                    Some(v) if v <= 0 => {
+                        self.jump(label);
+                        return;
+                    }
+                    Some(_) => {
+                        self.branch_if_not_positive(left, label);
+                        return;
+                    }
+                    None => {}
+                }
+                self.branch_if_not_positive(left, label);
+                self.branch_if_not_positive(right, label);
+            }
+        } else if want_true {
+            match l {
+                Some(v) if v > 0 => {
+                    self.jump(label);
+                    return;
+                }
+                Some(_) => {
+                    self.branch_if_positive(right, label);
+                    return;
+                }
+                None => {}
+            }
+            match r {
+                Some(v) if v > 0 => {
+                    self.jump(label);
+                    return;
+                }
+                Some(_) => {
+                    self.branch_if_positive(left, label);
+                    return;
+                }
+                None => {}
+            }
+            self.branch_if_positive(left, label);
+            self.branch_if_positive(right, label);
+        } else {
+            match l {
+                Some(v) if v > 0 => return,
+                Some(_) => {
+                    self.branch_if_not_positive(right, label);
+                    return;
+                }
+                None => {}
+            }
+            match r {
+                Some(v) if v > 0 => return,
+                Some(_) => {
+                    self.branch_if_not_positive(left, label);
+                    return;
+                }
+                None => {}
+            }
+            let skip = self.new_label("or_skip");
+            self.branch_if_positive(left, &skip);
+            self.branch_if_not_positive(right, label);
+            self.mark(&skip);
+        }
     }
 
     // ------------------------------------------------------------------
     // Arithmetic
     // ------------------------------------------------------------------
 
-    fn abs_of(&mut self, dst: &str, src: &str) {
-        let zero = self.const_cell(0);
-        let negative = self.fresh_cell();
-        self.cmp_lt(&negative, src, &zero);
+    /// `dst = |src|` and `flag = 1` when `src < 0`, else `flag = 0`.
+    fn abs_with_sign(&mut self, dst: &str, flag: &str, src: &str) {
+        if let Some(value) = self.const_value(src) {
+            self.copy_const(dst, value.wrapping_abs());
+            if value < 0 {
+                self.set_true(flag);
+            } else {
+                self.clear(flag);
+            }
+            return;
+        }
+        self.clear(flag);
         self.copy(dst, src);
+        let tmp = self.fresh_cell();
+        self.neg(&tmp, src);
         let done = self.new_label("abs");
-        self.branch_le(&negative, &done);
+        self.branch_le(&tmp, &done);
+        self.add_const(flag, 1);
         self.neg(dst, src);
         self.mark(&done);
     }
 
-    /// `dst = left * right` by repeated addition of the magnitudes, with the
-    /// sign applied at the end.
+    fn multiply_const(&mut self, dst: &str, src: &str, k: i64) {
+        if k == 0 {
+            self.clear(dst);
+            return;
+        }
+        if k == 1 {
+            self.copy(dst, src);
+            return;
+        }
+        if let Some(value) = self.const_value(src) {
+            self.copy_const(dst, value.wrapping_mul(k));
+            return;
+        }
+        if k == -1 {
+            if dst == src {
+                self.neg_in_place(dst);
+            } else {
+                self.neg(dst, src);
+            }
+            return;
+        }
+        let work = if dst == src {
+            self.fresh_cell()
+        } else {
+            dst.to_string()
+        };
+        let negative = k < 0;
+        if negative {
+            self.neg(&work, src);
+        } else {
+            self.copy(&work, src);
+        }
+        let magnitude = k.unsigned_abs();
+        let bits = 64 - magnitude.leading_zeros();
+        for shift in (0..bits.saturating_sub(1)).rev() {
+            self.add_into(&work, &work);
+            if (magnitude >> shift) & 1 == 1 {
+                if negative {
+                    self.sub_into(&work, src);
+                } else {
+                    self.add_into(&work, src);
+                }
+            }
+        }
+        if dst == src {
+            self.copy(dst, &work);
+        }
+    }
+
+    /// `dst = left * right`.
     fn multiply(&mut self, dst: &str, left: &str, right: &str) {
-        let zero = self.const_cell(0);
-        let left_neg = self.fresh_cell();
-        let right_neg = self.fresh_cell();
-        self.cmp_lt(&left_neg, left, &zero);
-        self.cmp_lt(&right_neg, right, &zero);
-
+        if let (Some(l), Some(r)) = (self.const_value(left), self.const_value(right)) {
+            self.copy_const(dst, l.wrapping_mul(r));
+            return;
+        }
+        if let Some(k) = self.const_value(left) {
+            self.multiply_const(dst, right, k);
+            return;
+        }
+        if let Some(k) = self.const_value(right) {
+            self.multiply_const(dst, left, k);
+            return;
+        }
         let abs_left = self.fresh_cell();
+        let left_neg = self.fresh_cell();
+        self.abs_with_sign(&abs_left, &left_neg, left);
         let abs_right = self.fresh_cell();
-        self.abs_of(&abs_left, left);
-        self.abs_of(&abs_right, right);
+        let right_neg = self.fresh_cell();
+        self.abs_with_sign(&abs_right, &right_neg, right);
+        let neg_left = self.fresh_cell();
+        self.neg(&neg_left, &abs_left);
 
-        let negative = self.fresh_cell();
-        self.cmp_ne(&negative, &left_neg, &right_neg);
-
-        self.clear(dst);
         let counter = self.fresh_cell();
         self.copy(&counter, &abs_right);
-        let one = self.const_cell(1);
+        self.clear(dst);
 
         let loop_label = self.new_label("mul");
         let done = self.new_label("mul_done");
+        let one = self.const_cell(1);
         self.mark(&loop_label);
         self.branch_le(&counter, &done);
-        self.add_into(dst, &abs_left);
+        self.emit2(&neg_left, dst);
         self.emit2(&one, &counter);
         self.jump(&loop_label);
         self.mark(&done);
 
-        let positive = self.new_label("mul_positive");
-        self.branch_le(&negative, &positive);
+        let positive = self.new_label("mul_pos");
+        self.sub_into(&left_neg, &right_neg);
+        self.branch_fresh(Pred::Eq, &left_neg, &positive);
         self.neg_in_place(dst);
         self.mark(&positive);
+    }
+
+    /// `remainder` starts as a non-negative dividend; divides it by `divisor`
+    /// (positive) in place. When `quotient` is `Some`, that cell is cleared and
+    /// filled with the quotient. `neg_divisor` holds `-divisor`.
+    fn divmod_magnitude(
+        &mut self,
+        quotient: Option<&str>,
+        remainder: &str,
+        divisor: &str,
+        neg_divisor: &str,
+    ) {
+        if let Some(q) = quotient {
+            self.clear(q);
+        }
+        let loop_label = self.new_label("div");
+        let maybe = self.new_label("div_maybe");
+        let negative = self.new_label("div_neg");
+        let done = self.new_label("div_done");
+        self.mark(&loop_label);
+        self.emit3(divisor, remainder, &maybe);
+        if let Some(q) = quotient {
+            self.add_const(q, 1);
+        }
+        self.jump(&loop_label);
+        self.mark(&maybe);
+        let tmp = self.fresh_cell();
+        self.neg(&tmp, remainder);
+        self.branch_gt(&tmp, &negative);
+        if let Some(q) = quotient {
+            self.add_const(q, 1);
+        }
+        self.jump(&done);
+        self.mark(&negative);
+        self.emit2(neg_divisor, remainder);
+        self.mark(&done);
+    }
+
+    fn divide_by_const(&mut self, remainder: bool, left: &str, k: i64) -> String {
+        if let Some(value) = self.const_value(left) {
+            let result = if remainder {
+                value.wrapping_rem(k)
+            } else {
+                value.wrapping_div(k)
+            };
+            return self.const_cell(result);
+        }
+        if k == 1 {
+            if remainder {
+                let rem = self.fresh_cell();
+                self.clear(&rem);
+                return rem;
+            }
+            let q = self.fresh_cell();
+            self.copy(&q, left);
+            return q;
+        }
+        if k == -1 {
+            if remainder {
+                let rem = self.fresh_cell();
+                self.clear(&rem);
+                return rem;
+            }
+            let q = self.fresh_cell();
+            self.neg(&q, left);
+            return q;
+        }
+        let abs_left = self.fresh_cell();
+        let left_neg = self.fresh_cell();
+        self.abs_with_sign(&abs_left, &left_neg, left);
+        let abs_k = k.unsigned_abs() as i64;
+        let divisor = self.const_cell(abs_k);
+        let neg_divisor = self.const_cell(-abs_k);
+        if remainder {
+            self.divmod_magnitude(None, &abs_left, &divisor, &neg_divisor);
+            let positive = self.new_label("mod_pos");
+            self.branch_le(&left_neg, &positive);
+            self.neg_in_place(&abs_left);
+            self.mark(&positive);
+            return abs_left;
+        }
+        let q = self.fresh_cell();
+        self.divmod_magnitude(Some(&q), &abs_left, &divisor, &neg_divisor);
+        let positive = self.new_label("div_pos");
+        if k > 0 {
+            self.branch_le(&left_neg, &positive);
+            self.neg_in_place(&q);
+            self.mark(&positive);
+        } else {
+            let done = self.new_label("div_done");
+            self.branch_gt(&left_neg, &done);
+            self.neg_in_place(&q);
+            self.mark(&done);
+        }
+        q
     }
 
     /// Return either the quotient or the remainder of `left / right`.
     ///
     /// A zero divisor prints a diagnostic and halts the whole program.
     fn divide(&mut self, remainder: bool, left: &str, right: &str) -> String {
-        let zero = self.const_cell(0);
-        let is_zero = self.fresh_cell();
-        self.cmp_eq(&is_zero, right, &zero);
-
+        if let Some(k) = self.const_value(right) {
+            if k != 0 && k != i64::MIN {
+                return self.divide_by_const(remainder, left, k);
+            }
+            if k == 0 {
+                self.print_bytes(b"division by zero\n");
+                self.halt();
+                return self.fresh_cell();
+            }
+        }
         let normal = self.new_label("div_normal");
-        self.branch_le(&is_zero, &normal);
-        self.print_bytes(b"division by zero\n");
-        self.halt();
+        if self.const_value(right).is_none() {
+            let probe = self.fresh_cell();
+            self.copy(&probe, right);
+            self.branch_fresh(Pred::Ne, &probe, &normal);
+            self.print_bytes(b"division by zero\n");
+            self.halt();
+        }
         self.mark(&normal);
 
+        let abs_left = self.fresh_cell();
         let left_neg = self.fresh_cell();
-        let right_neg = self.fresh_cell();
-        self.cmp_lt(&left_neg, left, &zero);
-        self.cmp_lt(&right_neg, right, &zero);
-
-        let quotient_neg = self.fresh_cell();
-        self.cmp_ne(&quotient_neg, &left_neg, &right_neg);
-
-        let rem = self.fresh_cell();
+        self.abs_with_sign(&abs_left, &left_neg, left);
         let abs_right = self.fresh_cell();
-        self.abs_of(&rem, left);
-        self.abs_of(&abs_right, right);
-
-        let quotient = self.fresh_cell();
-        self.clear(&quotient);
-
-        let loop_label = self.new_label("div");
-        let done = self.new_label("div_done");
-        self.mark(&loop_label);
-        let diff = self.fresh_cell();
-        self.sub(&diff, &rem, &abs_right);
-        self.branch_lt(&diff, &done);
-        self.sub_into(&rem, &abs_right);
-        self.add_const(&quotient, 1);
-        self.jump(&loop_label);
-        self.mark(&done);
-
-        let quotient_positive = self.new_label("div_q");
-        self.branch_le(&quotient_neg, &quotient_positive);
-        self.neg_in_place(&quotient);
-        self.mark(&quotient_positive);
-
-        let remainder_positive = self.new_label("div_r");
-        self.branch_le(&left_neg, &remainder_positive);
-        self.neg_in_place(&rem);
-        self.mark(&remainder_positive);
+        let right_neg = self.fresh_cell();
+        self.abs_with_sign(&abs_right, &right_neg, right);
+        let neg_divisor = self.fresh_cell();
+        self.neg(&neg_divisor, &abs_right);
 
         if remainder {
-            rem
+            self.divmod_magnitude(None, &abs_left, &abs_right, &neg_divisor);
+            let positive = self.new_label("mod_pos");
+            self.branch_le(&left_neg, &positive);
+            self.neg_in_place(&abs_left);
+            self.mark(&positive);
+            abs_left
         } else {
-            quotient
+            let q = self.fresh_cell();
+            self.divmod_magnitude(Some(&q), &abs_left, &abs_right, &neg_divisor);
+            let positive = self.new_label("div_pos");
+            self.sub_into(&left_neg, &right_neg);
+            self.branch_fresh(Pred::Eq, &left_neg, &positive);
+            self.neg_in_place(&q);
+            self.mark(&positive);
+            q
         }
     }
 
@@ -614,6 +1159,14 @@ impl Generator {
     }
 
     fn print_bool(&mut self, cell: &str) {
+        if let Some(value) = self.const_value(cell) {
+            if value > 0 {
+                self.print_bytes(b"true");
+            } else {
+                self.print_bytes(b"false");
+            }
+            return;
+        }
         let yes = self.new_label("bool_true");
         let done = self.new_label("bool_done");
         self.branch_gt(cell, &yes);
@@ -632,22 +1185,10 @@ impl Generator {
     }
 
     fn print_power(&mut self, value: &str, started: &str, power: i64) {
-        let power_cell = self.const_cell(power);
         let digit = self.fresh_cell();
-        self.clear(&digit);
-
-        let loop_label = self.new_label("pi");
-        let loop_done = self.new_label("pi_done");
-        self.mark(&loop_label);
-        let diff = self.fresh_cell();
-        self.sub(&diff, value, &power_cell);
-        self.add_const(&diff, 1);
-        self.branch_le(&diff, &loop_done);
-        self.sub_into(value, &power_cell);
-        self.add_const(&digit, 1);
-        self.jump(&loop_label);
-        self.mark(&loop_done);
-
+        let power_cell = self.const_cell(power);
+        let neg_power = self.const_cell(-power);
+        self.divmod_magnitude(Some(&digit), value, &power_cell, &neg_power);
         let print = self.new_label("pi_print");
         let skip = self.new_label("pi_skip");
         self.branch_gt(&digit, &print);
@@ -659,27 +1200,16 @@ impl Generator {
     }
 
     fn print_units(&mut self, value: &str, started: &str) {
-        let power = self.const_cell(1);
-        let digit = self.fresh_cell();
-        self.clear(&digit);
-
-        let loop_label = self.new_label("pi");
-        let loop_done = self.new_label("pi_done");
-        self.mark(&loop_label);
-        let diff = self.fresh_cell();
-        self.sub(&diff, value, &power);
-        self.add_const(&diff, 1);
-        self.branch_le(&diff, &loop_done);
-        self.sub_into(value, &power);
-        self.add_const(&digit, 1);
-        self.jump(&loop_label);
-        self.mark(&loop_done);
-
-        self.print_digit(&digit);
+        self.print_digit(value);
         self.set_true(started);
     }
 
     fn print_int(&mut self, value: &str) {
+        if let Some(value) = self.const_value(value) {
+            let text = value.to_string();
+            self.print_bytes(text.as_bytes());
+            return;
+        }
         let x = self.fresh_cell();
         self.copy(&x, value);
         let negative = self.fresh_cell();
@@ -759,6 +1289,7 @@ impl Generator {
         self.clear(&negative);
 
         let ch = self.fresh_cell();
+        let zero = self.const_cell(0);
         let ten = self.const_cell(10);
         let cr = self.const_cell(13);
         let minus = self.const_cell(45);
@@ -767,46 +1298,25 @@ impl Generator {
 
         let loop_label = self.new_label("get");
         let done = self.new_label("get_done");
+        let is_minus = self.new_label("get_minus");
         self.mark(&loop_label);
 
         // `-1` in the A field is the input device.
         self.emit2("-1", &ch);
+        self.branch_cells(&BinaryOp::Lt, &ch, &zero, &done, true);
+        self.branch_cells(&BinaryOp::Eq, &ch, &ten, &done, true);
+        self.branch_cells(&BinaryOp::Eq, &ch, &cr, &done, true);
+        self.branch_cells(&BinaryOp::Eq, &ch, &minus, &is_minus, true);
+        self.branch_cells(&BinaryOp::Lt, &ch, &zero_char, &loop_label, true);
+        self.branch_cells(&BinaryOp::Gt, &ch, &nine_char, &loop_label, true);
 
-        let negated = self.fresh_cell();
-        self.neg(&negated, &ch);
-        self.branch_gt(&negated, &done);
-
-        let is_newline = self.fresh_cell();
-        self.cmp_eq(&is_newline, &ch, &ten);
-        self.branch_gt(&is_newline, &done);
-
-        let is_cr = self.fresh_cell();
-        self.cmp_eq(&is_cr, &ch, &cr);
-        self.branch_gt(&is_cr, &done);
-
-        let is_minus = self.fresh_cell();
-        self.cmp_eq(&is_minus, &ch, &minus);
-        let digit_test = self.new_label("get_digit");
-        self.branch_le(&is_minus, &digit_test);
-        self.set_true(&negative);
+        self.add_const(&ch, -48);
+        self.multiply_const(&acc, &acc, 10);
+        self.add_into(&acc, &ch);
         self.jump(&loop_label);
-        self.mark(&digit_test);
 
-        let at_least_zero = self.fresh_cell();
-        let at_most_nine = self.fresh_cell();
-        self.cmp_ge(&at_least_zero, &ch, &zero_char);
-        self.cmp_le(&at_most_nine, &ch, &nine_char);
-        let is_digit = self.fresh_cell();
-        self.and(&is_digit, &at_least_zero, &at_most_nine);
-        self.branch_le(&is_digit, &loop_label);
-
-        let digit = self.fresh_cell();
-        self.sub(&digit, &ch, &zero_char);
-        let scaled = self.fresh_cell();
-        self.multiply(&scaled, &acc, &ten);
-        let sum = self.fresh_cell();
-        self.add(&sum, &scaled, &digit);
-        self.copy(&acc, &sum);
+        self.mark(&is_minus);
+        self.set_true(&negative);
         self.jump(&loop_label);
 
         self.mark(&done);
@@ -909,20 +1419,20 @@ impl Generator {
     fn array_load(&mut self, object: &Expression, index: &Expression) -> Result<Val, String> {
         let (base, _len) = self.indexed_array(object)?;
         let index = self.expr(index)?.into_int("array index")?;
-        let address = self.fresh_cell();
-        self.add(&address, &base, &index);
-
+        let neg = self.fresh_cell();
         let dst = self.fresh_cell();
+        let temp = self.fresh_cell();
+        self.clear(&neg);
         self.clear(&dst);
+        self.clear(&temp);
+        self.emit2(&base, &temp);
+        self.emit2(&index, &temp);
         let operand = self.new_label("aload");
-        let done = self.new_label("aload_done");
-        // `operand` is the A field of the next instruction; writing the element
-        // address there makes the load read mem[addr] without indirection.
-        self.copy(&operand, &address);
+        self.emit2(&operand, &operand);
+        self.emit2(&temp, &operand);
         self.mark(&operand);
-        self.emit3(&operand, &dst, &done);
-        self.mark(&done);
-        self.neg_in_place(&dst);
+        self.emit2(&operand, &neg);
+        self.emit2(&neg, &dst);
         Ok(Val::Cell(dst, Ty::Int))
     }
 
@@ -939,37 +1449,47 @@ impl Generator {
         let (value, _) = self
             .expr(value)?
             .into_cell("value assigned to an array element")?;
-        let address = self.fresh_cell();
-        self.add(&address, &base, &index);
+        let temp = self.fresh_cell();
+        self.clear(&temp);
+        self.emit2(&base, &temp);
+        self.emit2(&index, &temp);
 
-        let negated = self.fresh_cell();
-        self.neg(&negated, &value);
-
-        // A store must modify its `B` operand, and a label on a `subleq` line
-        // marks its `A` word, so patched instructions are laid out as raw
-        // words: every slot that needs the runtime element address gets its
-        // own label, and `copy` fills it in before the instruction runs.
-        // `subleq addr, addr` zeroes the element, then `subleq negated, addr`
-        // adds the value (because `negated` holds `-value`).
         let clear_a = self.new_label("astore_clear");
         let clear_b = self.new_label("astore_clear_dest");
-        let clear_done = self.new_label("astore_clear_done");
-        let add_a = self.new_label("astore_add");
+        let after_clear = self.new_label("astore_after_clear");
         let add_b = self.new_label("astore_add_dest");
         let done = self.new_label("astore_done");
 
-        self.copy(&clear_a, &address);
-        self.copy(&clear_b, &address);
-        self.copy(&add_b, &address);
+        self.emit2(&clear_a, &clear_a);
+        self.emit2(&temp, &clear_a);
+        self.emit2(&clear_b, &clear_b);
+        self.emit2(&temp, &clear_b);
+
+        if self.const_value(&value) == Some(0) {
+            self.mark(&clear_a);
+            self.code.push_str(".word 0\n");
+            self.code.push_str(&format!("{clear_b}: .word 0\n"));
+            self.code.push_str(&format!(".word {after_clear}\n"));
+            self.mark(&after_clear);
+            return Ok(());
+        }
+
+        let negated = match self.const_value(&value) {
+            Some(k) => self.const_cell(k.wrapping_neg()),
+            None => {
+                let cell = self.fresh_cell();
+                self.neg(&cell, &value);
+                cell
+            }
+        };
+        self.emit2(&add_b, &add_b);
+        self.emit2(&temp, &add_b);
 
         self.mark(&clear_a);
         self.code.push_str(".word 0\n");
         self.code.push_str(&format!("{clear_b}: .word 0\n"));
-        self.code.push_str(&format!(".word {clear_done}\n"));
-        self.mark(&clear_done);
-        self.jump(&add_a);
-
-        self.mark(&add_a);
+        self.code.push_str(&format!(".word {after_clear}\n"));
+        self.mark(&after_clear);
         self.code.push_str(&format!(".word {negated}\n"));
         self.code.push_str(&format!("{add_b}: .word 0\n"));
         self.code.push_str(&format!(".word {done}\n"));
@@ -1035,6 +1555,11 @@ impl Generator {
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
                 let left = self.expr(left)?.into_int("left operand")?;
                 let right = self.expr(right)?.into_int("right operand")?;
+                if let (Some(l), Some(r)) = (self.const_value(&left), self.const_value(&right)) {
+                    if let Some(value) = fold_arith(&op, l, r) {
+                        return Ok(Val::Cell(self.const_cell(value), Ty::Int));
+                    }
+                }
                 let cell = match op {
                     BinaryOp::Add => {
                         let dst = self.fresh_cell();
@@ -1065,33 +1590,52 @@ impl Generator {
             | BinaryOp::GtEq => {
                 let left = self.expr(left)?.into_cell("left operand")?.0;
                 let right = self.expr(right)?.into_cell("right operand")?.0;
-                let dst = self.fresh_cell();
-                match op {
-                    BinaryOp::Eq => self.cmp_eq(&dst, &left, &right),
-                    BinaryOp::NotEq => self.cmp_ne(&dst, &left, &right),
-                    BinaryOp::Lt => self.cmp_lt(&dst, &left, &right),
-                    BinaryOp::Gt => self.cmp_gt(&dst, &left, &right),
-                    BinaryOp::LtEq => self.cmp_le(&dst, &left, &right),
-                    BinaryOp::GtEq => self.cmp_ge(&dst, &left, &right),
-                    _ => unreachable!(),
+                if let (Some(l), Some(r)) = (self.const_value(&left), self.const_value(&right)) {
+                    return Ok(Val::Cell(
+                        self.const_cell(i64::from(const_compare(&op, l, r))),
+                        Ty::Bool,
+                    ));
                 }
+                let dst = self.fresh_cell();
+                self.compare_cells(&dst, &op, &left, &right);
                 Ok(Val::Cell(dst, Ty::Bool))
             }
             BinaryOp::And | BinaryOp::Or => {
                 let left = self.expr(left)?.into_cell("left operand")?.0;
                 let right = self.expr(right)?.into_cell("right operand")?.0;
-                let left = {
-                    let normalized = self.fresh_cell();
-                    self.truthy(&normalized, &left);
-                    normalized
-                };
-                let right = {
+                let is_and = op == BinaryOp::And;
+                let left_const = self.const_value(&left);
+                let right_const = self.const_value(&right);
+                if let (Some(l), Some(r)) = (left_const, right_const) {
+                    let result = if is_and {
+                        l != 0 && r != 0
+                    } else {
+                        l != 0 || r != 0
+                    };
+                    return Ok(Val::Cell(self.const_cell(i64::from(result)), Ty::Bool));
+                }
+                if let Some(l) = left_const {
+                    if (is_and && l == 0) || (!is_and && l != 0) {
+                        return Ok(Val::Cell(self.const_cell(i64::from(!is_and)), Ty::Bool));
+                    }
+                }
+                if let Some(r) = right_const {
+                    if (is_and && r == 0) || (!is_and && r != 0) {
+                        return Ok(Val::Cell(self.const_cell(i64::from(!is_and)), Ty::Bool));
+                    }
+                }
+                if left_const.is_some() {
                     let normalized = self.fresh_cell();
                     self.truthy(&normalized, &right);
-                    normalized
-                };
+                    return Ok(Val::Cell(normalized, Ty::Bool));
+                }
+                if right_const.is_some() {
+                    let normalized = self.fresh_cell();
+                    self.truthy(&normalized, &left);
+                    return Ok(Val::Cell(normalized, Ty::Bool));
+                }
                 let dst = self.fresh_cell();
-                if op == BinaryOp::And {
+                if is_and {
                     self.and(&dst, &left, &right);
                 } else {
                     self.or(&dst, &left, &right);
@@ -1113,16 +1657,25 @@ impl Generator {
         match op {
             UnaryOp::Neg => {
                 let value = self.expr(expr)?.into_int("operand of '-'")?;
+                if let Some(v) = self.const_value(&value) {
+                    return Ok(Val::Cell(self.const_cell(v.wrapping_neg()), Ty::Int));
+                }
                 let dst = self.fresh_cell();
                 self.neg(&dst, &value);
                 Ok(Val::Cell(dst, Ty::Int))
             }
             UnaryOp::Not => {
                 let value = self.expr(expr)?.into_cell("operand of 'not'")?.0;
-                let normalized = self.fresh_cell();
-                self.truthy(&normalized, &value);
+                if let Some(v) = self.const_value(&value) {
+                    let result = if v <= 0 { 1 } else { 0 };
+                    return Ok(Val::Cell(self.const_cell(result), Ty::Bool));
+                }
                 let dst = self.fresh_cell();
-                self.not(&dst, &normalized);
+                let done = self.new_label("not");
+                self.clear(&dst);
+                self.branch_gt(&value, &done);
+                self.add_const(&dst, 1);
+                self.mark(&done);
                 Ok(Val::Cell(dst, Ty::Bool))
             }
             UnaryOp::BitNot | UnaryOp::Deref => Err(format!(
@@ -1336,8 +1889,25 @@ impl Generator {
                                     self.sub_into(&binding.cell, &right);
                                     return Ok(());
                                 }
+                                BinaryOp::Mul => {
+                                    let right = self
+                                        .expr(right)?
+                                        .into_int(&format!("value assigned to '{name}'"))?;
+                                    self.multiply(&binding.cell, &binding.cell, &right);
+                                    return Ok(());
+                                }
                                 _ => {}
                             }
+                        }
+                        if op == &BinaryOp::Mul
+                            && is_side_effect_free(left)
+                            && self.refers_to_cell(right, &binding.cell)
+                        {
+                            let left = self
+                                .expr(left)?
+                                .into_int(&format!("value assigned to '{name}'"))?;
+                            self.multiply(&binding.cell, &left, &binding.cell);
+                            return Ok(());
                         }
                     }
                 }
@@ -1493,17 +2063,21 @@ impl Generator {
         then_block: &Block,
         else_block: Option<&Block>,
     ) -> Result<(), String> {
-        let condition = self.expr(condition)?.into_cell("if condition")?.0;
-        let else_label = self.new_label("else");
-        let end_label = self.new_label("if_end");
-        self.branch_le(&condition, &else_label);
-        self.block(then_block)?;
-        self.jump(&end_label);
-        self.mark(&else_label);
         if let Some(else_block) = else_block {
+            let else_label = self.new_label("else");
+            let end_label = self.new_label("if_end");
+            self.branch_when(condition, &else_label, false, "if condition")?;
+            self.block(then_block)?;
+            self.jump(&end_label);
+            self.mark(&else_label);
             self.block(else_block)?;
+            self.mark(&end_label);
+        } else {
+            let end_label = self.new_label("if_end");
+            self.branch_when(condition, &end_label, false, "if condition")?;
+            self.block(then_block)?;
+            self.mark(&end_label);
         }
-        self.mark(&end_label);
         Ok(())
     }
 
@@ -1511,8 +2085,7 @@ impl Generator {
         let start = self.new_label("while");
         let end = self.new_label("while_end");
         self.mark(&start);
-        let condition = self.expr(condition)?.into_cell("while condition")?.0;
-        self.branch_le(&condition, &end);
+        self.branch_when(condition, &end, false, "while condition")?;
         self.loops.push(LoopContext {
             break_label: end.clone(),
             continue_label: start.clone(),
@@ -1599,6 +2172,7 @@ impl Generator {
             self.next_label,
             self.next_const,
             self.consts.clone(),
+            self.const_values.clone(),
         );
 
         let counter = self.fresh_cell();
@@ -1644,6 +2218,7 @@ impl Generator {
             self.next_label = snapshot.3;
             self.next_const = snapshot.4;
             self.consts = snapshot.5;
+            self.const_values = snapshot.6;
             return self.loop_range_statement_fallback(
                 variable,
                 &start_cell,
@@ -1695,14 +2270,14 @@ impl Generator {
         self.sub(&diff, &counter, &limit);
         if step_value > 0 {
             if inclusive {
-                self.branch_gt(&diff, &end_label);
+                self.branch_fresh(Pred::Gt, &diff, &end_label);
             } else {
-                self.branch_ge(&diff, &end_label);
+                self.branch_fresh(Pred::Ge, &diff, &end_label);
             }
         } else if inclusive {
-            self.branch_lt(&diff, &end_label);
+            self.branch_fresh(Pred::Lt, &diff, &end_label);
         } else {
-            self.branch_le(&diff, &end_label);
+            self.branch_fresh(Pred::Le, &diff, &end_label);
         }
 
         self.loops.push(LoopContext {
@@ -1767,6 +2342,133 @@ impl Generator {
             }
         }
         Err(format!("unknown variable '{name}'"))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pred {
+    Le,
+    Gt,
+    Lt,
+    Ge,
+    Eq,
+    Ne,
+}
+
+fn pred_cost(pred: Pred) -> u32 {
+    match pred {
+        Pred::Le => 1,
+        Pred::Gt => 2,
+        Pred::Lt => 2,
+        Pred::Ge => 3,
+        Pred::Eq => 5,
+        Pred::Ne => 4,
+    }
+}
+
+fn mirror_pred(pred: Pred) -> Pred {
+    match pred {
+        Pred::Le => Pred::Ge,
+        Pred::Gt => Pred::Lt,
+        Pred::Lt => Pred::Gt,
+        Pred::Ge => Pred::Le,
+        Pred::Eq => Pred::Eq,
+        Pred::Ne => Pred::Ne,
+    }
+}
+
+fn predicate_for(op: &BinaryOp, want_true: bool) -> Pred {
+    match op {
+        BinaryOp::Eq => {
+            if want_true {
+                Pred::Eq
+            } else {
+                Pred::Ne
+            }
+        }
+        BinaryOp::NotEq => {
+            if want_true {
+                Pred::Ne
+            } else {
+                Pred::Eq
+            }
+        }
+        BinaryOp::Lt => {
+            if want_true {
+                Pred::Lt
+            } else {
+                Pred::Ge
+            }
+        }
+        BinaryOp::Gt => {
+            if want_true {
+                Pred::Gt
+            } else {
+                Pred::Le
+            }
+        }
+        BinaryOp::LtEq => {
+            if want_true {
+                Pred::Le
+            } else {
+                Pred::Gt
+            }
+        }
+        BinaryOp::GtEq => {
+            if want_true {
+                Pred::Ge
+            } else {
+                Pred::Lt
+            }
+        }
+        _ => Pred::Ne,
+    }
+}
+
+fn is_comparison(op: &BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq
+            | BinaryOp::NotEq
+            | BinaryOp::Lt
+            | BinaryOp::Gt
+            | BinaryOp::LtEq
+            | BinaryOp::GtEq
+    )
+}
+
+fn const_compare(op: &BinaryOp, left: i64, right: i64) -> bool {
+    match op {
+        BinaryOp::Eq => left == right,
+        BinaryOp::NotEq => left != right,
+        BinaryOp::Lt => left < right,
+        BinaryOp::Gt => left > right,
+        BinaryOp::LtEq => left <= right,
+        BinaryOp::GtEq => left >= right,
+        _ => false,
+    }
+}
+
+fn fold_arith(op: &BinaryOp, left: i64, right: i64) -> Option<i64> {
+    match op {
+        BinaryOp::Add => Some(left.wrapping_add(right)),
+        BinaryOp::Sub => Some(left.wrapping_sub(right)),
+        BinaryOp::Mul => Some(left.wrapping_mul(right)),
+        BinaryOp::Div => {
+            if right == 0 {
+                None
+            } else {
+                Some(left.wrapping_div(right))
+            }
+        }
+        BinaryOp::Mod => {
+            if right == 0 {
+                None
+            } else {
+                Some(left.wrapping_rem(right))
+            }
+        }
+        _ => None,
     }
 }
 

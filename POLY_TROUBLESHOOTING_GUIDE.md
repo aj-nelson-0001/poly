@@ -108,7 +108,7 @@ fn main()
 end fn
 ~~~
 
-The Rust backend implements redirects. The C, asm, JS, Goose, and SUBLEQ
+The Rust and Rattle backends implement redirects. The C, asm, JS, Goose, and SUBLEQ
 backends reject them because their contracts are stdout/stderr orchestration only; move
 file behavior into a `#c`, `#asm`, `#js`, or `#goose` helper.
 
@@ -190,8 +190,8 @@ end fn
 ~~~
 
 Select the block matching your `--target`: `#c` for `--target c`, `#asm` for
-`--target asm`, `#js` for `--target js`, `#goose` for `--target goose`, and
-`#subleq` for `--target subleq`. A
+`--target asm`, `#js` for `--target js`, `#goose` for `--target goose`, `#rattle` for
+`--target rattle`, and `#subleq` for `--target subleq`. A
 foreign block for another language is rejected. In particular, `#cpp` is not
 silently ignored and C++ is not currently supported. See
 [POLY_V2_SUPPORT_MATRIX.md](POLY_V2_SUPPORT_MATRIX.md) for the complete target
@@ -254,6 +254,8 @@ poly --emit-rust program.poly
 poly --target c --emit-c program.poly
 poly --target goose --check program.poly
 poly --target goose --emit-goose program.poly
+poly --target rattle --check program.poly
+poly --target rattle --emit-rattle program.poly
 poly --tokens program.poly
 poly --ast program.poly
 

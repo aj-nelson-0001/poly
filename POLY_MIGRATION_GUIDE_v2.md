@@ -1,8 +1,8 @@
 # Poly 2.0 Preview Migration Guide
 
 Poly 2.0 preview keeps the compact orchestration syntax and adds explicit target selection. Rust remains the default target; C
-is available as a documented C11 subset. Assembly, JavaScript, Goose, and SUBLEQ targets are also selectable with `--target
-asm`, `--target js`, `--target goose`, and `--target subleq`.
+is available as a documented C11 subset. Assembly, JavaScript, Goose, Rattle, and SUBLEQ targets are also selectable with `--target
+asm`, `--target js`, `--target goose`, `--target rattle`, and `--target subleq`.
 
 Array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are rejected on them. Explicit
 `Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` remain heap-backed and are being replaced by fixed-size
@@ -36,6 +36,8 @@ poly --target asm --emit-asm program.poly
 poly --target js --emit-js program.poly
 poly --target goose --check program.poly
 poly --target goose --emit-goose program.poly
+poly --target rattle --check program.poly
+poly --target rattle --emit-rattle program.poly
 poly --target subleq --check program.poly
 poly --target subleq --emit-subleq program.poly
 ~~~
@@ -43,7 +45,8 @@ poly --target subleq --emit-subleq program.poly
 Only the selected foreign block is emitted. A `#cpp` block is reserved and causes an explicit unsupported-backend error until a
 C++ backend is designed. Optional `extern rust fn ...` and `extern c fn ...` declarations let migrated programs opt into
 Poly-side foreign-call checks. Goose is selected with `--target goose` and uses a `#goose` block; see
-[POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) for the block contract.
+[POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) for the block contract. Rattle is selected with `--target rattle` and uses a
+`#rattle` block; see [POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).
 
 ## Foreign Blocks
 

@@ -2,11 +2,11 @@
 
 **Status:** Frozen preview contract, current through `2.0.0-preview.24`
 
-This matrix is the implementation contract for the current Rust, C, assembly, JavaScript, Goose, and SUBLEQ targets. A
-construct marked `Parsed` may exist in the parser and AST without being runnable on every backend. The Goose and SUBLEQ
-targets are preview subsets with their own backend documents, [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md) and
-[POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md); their summaries and rules are appended below rather than given a column in
-every row.
+This matrix is the implementation contract for the current Rust, C, assembly, JavaScript, Goose, Rattle, and SUBLEQ targets. A
+construct marked `Parsed` may exist in the parser and AST without being runnable on every backend. The Goose, Rattle, and
+SUBLEQ targets have their own backend documents, [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md),
+[POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md), and [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md); their summaries and rules
+are appended below rather than given a column in every row.
 
 **No-heap direction:** array literals default to fixed-size arrays (`[T; N]`); `push`/`pop`/`clear`/`reserve` are
 rejected on them. Explicit `Vec<T>`, `Map<K, V>`, `Set<T>`, `bytes`, `string`, and `ustring` still lower to heap-backed
@@ -17,11 +17,11 @@ the current Rust backend.
 
 | Area | Rust target | C target | Asm target | JS target | Notes |
 |---|---|---|---|---|---|
-| Default target | Yes | No | No | No | Rust is selected unless `--target c`, `--target asm`, `--target js`, `--target goose`, or `--target subleq` is supplied. `--check` is the exception: it requires an explicit `--target` and rejects a bare invocation. |
+| Default target | Yes | No | No | No | Rust is selected unless `--target c`, `--target asm`, `--target js`, `--target goose`, `--target rattle`, or `--target subleq` is supplied. `--check` is the exception: it requires an explicit `--target` and rejects a bare invocation. |
 | Native validation | `rustc` or temporary Cargo project | C11 compiler | GNU assembler + linker | `node --check` + execution | `POLY_CC` selects the C compiler for CLI checks/builds. The asm target emits and assembles x86-64 `.S` sources on Linux. The JS target emits ES2020 with no runtime dependencies. |
 | Foreign block | `#rust` | `#c` | `#asm` | `#js` | Blocks are top-level, opaque, and emitted verbatim. |
 | Explicit foreign signature | `extern rust fn ...` | `extern c fn ...` | `extern asm fn ...` | `extern js fn ...` | Signature is checked by Poly and never emitted. |
-| External dependencies |`dep name = "version"` | Rejected with a warning | Rejected with a warning | Rejected with a warning | `dep` declarations are Rust-target only: `--project` emits them into `Cargo.toml` and `--check` resolves them via a temporary Cargo project. The C, asm, JS, Goose, and SUBLEQ backends warn that `dep` statements are ignored. |
+| External dependencies |`dep name = "version"` | Rejected with a warning | Rejected with a warning | Rejected with a warning | `dep` declarations are Rust-target only: `--project` emits them into `Cargo.toml` and `--check` resolves them via a temporary Cargo project. The C, asm, JS, Goose, Rattle, and SUBLEQ backends warn that `dep` statements are ignored. |
 | C++ | Rejected | Rejected | Rejected | Rejected | `#cpp` remains reserved; no C++ backend exists. |
 
 ## Language Surface
@@ -76,6 +76,16 @@ the toolchain fallback behavior are maintained in
 Like the columns above, every rejection names the limitation and the matching `#goose` escape hatch, so nothing lowers to a
 placeholder silently.
 
+## Rattle Target Summary
+
+The Rattle backend (`--target rattle`) is a Rust dialect: it reuses the Rust
+code generator, writes `.rt` files with a `#![dialect(Rust)]` marker, and keeps
+`#rattle ... #endrattle` blocks and `extern rattle fn ...` declarations under
+the Rattle name. Its surface matches Rust except that `requires` contracts are
+rejected. `--check` runs `rattle check`, with `POLY_RATTLE` as the override; a
+default build warns when the toolchain is missing. See
+[POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).
+
 ## SUBLEQ Target Summary
 
 The SUBLEQ backend (`--target subleq`) is the sixth target: it lowers a scalar, loop-friendly Poly subset to SUBLEQ assembly,
@@ -121,7 +131,7 @@ end fn
 
 Rules:
 
-- `extern rust fn`, `extern c fn`, `extern asm fn`, `extern js fn`, and `extern goose fn` declarations must be top-level.
+- `extern rust fn`, `extern c fn`, `extern asm fn`, `extern js fn`, `extern goose fn`, and `extern rattle fn` declarations must be top-level.
 - The target name must match the selected backend; declarations for other targets are removed before checking and generation.
 - Explicit declarations validate arity and Poly-visible types.
 - The native compiler remains authoritative for the foreign definition, ABI, pointer layout, ownership, lifetimes, calling

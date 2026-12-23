@@ -30,11 +30,12 @@ foreign_block ::= "#rust" foreign_text "#endrust"
                 | "#cpp" foreign_text "#endcpp"
                 | "#js" foreign_text "#endjs"
                 | "#goose" foreign_text "#endgoose"
+                | "#rattle" foreign_text "#endrattle"
                 | "#subleq" foreign_text "#endsubleq"
 
 extern_function_declaration ::= "extern" foreign_target "fn" identifier
                                 "(" [ parameters ] ")" [ ":" type ]
-foreign_target ::= "rust" | "c" | "asm" | "js" | "goose"
+foreign_target ::= "rust" | "c" | "asm" | "js" | "goose" | "rattle"
 
 // Foreign markers are line-oriented. Leading whitespace is allowed, but the
 // marker must occupy the line; foreign_text is opaque to the Poly lexer.
@@ -118,7 +119,7 @@ continue_statement   ::= "continue"
 
 Foreign blocks and explicit foreign function declarations are only valid as `top_level_item`s. The parser rejects them inside
 functions, loops, modules, or other nested Poly blocks. `extern rust fn ...`, `extern c fn ...`, `extern asm fn ...`,
-`extern js fn ...`, and `extern goose fn ...` declarations are checker-only metadata and are not emitted. `#subleq` blocks are
+`extern js fn ...`, `extern goose fn ...`, and `extern rattle fn ...` declarations are checker-only metadata and are not emitted. `#subleq` blocks are
 likewise top-level only; there is no `extern subleq fn` form, because the SUBLEQ backend rejects foreign declarations.
 
 ## Types
@@ -267,12 +268,13 @@ poly --target asm --emit-asm program.poly
 poly --target asm program.poly
 poly --target js --emit-js program.poly
 poly --target goose --check program.poly
+poly --target rattle --check program.poly
 poly --target subleq --check program.poly
 poly --target subleq --emit-subleq program.poly
 ~~~
 
 `#rust` blocks are selected for Rust, `#c` blocks for C, `#asm` blocks for
 the Linux x86-64 assembly target, `#js` blocks for the JavaScript (Node)
-target, `#goose` blocks for the Goose target, and `#subleq` blocks for the
-SUBLEQ target. A source containing `#cpp`
+target, `#goose` blocks for the Goose target, `#rattle` blocks for the
+Rattle target, and `#subleq` blocks for the SUBLEQ target. A source containing `#cpp`
 is rejected explicitly because no C++ backend exists yet.

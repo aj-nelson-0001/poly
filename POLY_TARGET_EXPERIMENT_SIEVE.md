@@ -1,6 +1,6 @@
 # One Sieve, Six Backends
 
-**Status:** Experiment notes for Poly 2.0.0-preview.24, updated 2026-12-21 for the development tree
+**Status:** Experiment notes for Poly 2.0.0-preview.24, updated 2026-12-23 for the development tree
 
 This document records what happened when the same program — a sieve of
 Eratosthenes that prints the first N primes — was pushed through every backend
@@ -8,6 +8,10 @@ the compiler ships: `rust`, `c`, `js`, `goose`, `asm`, and `subleq`. It is a
 field report on backend parity, not a specification. Only the Rust target
 accepted the program unchanged; the other five needed a per-target variant, and
 what each one rejected says more about the backend than the sieve does.
+
+The Rattle target (`--target rattle`) reuses the Rust surface with `#rattle`
+blocks and was not separately benchmarked as a seventh column; see
+[POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).
 
 ## The test program
 

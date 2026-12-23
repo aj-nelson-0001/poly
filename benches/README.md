@@ -7,6 +7,10 @@ backends and the embedded SUBleq interpreter on one small loop;
 `ci-smoke.sh` and `ci-steps.sh` are the only ones CI runs, and both are
 regression gates rather than benchmarks.
 
+The Rattle target is not a separate benchmark section: it reuses the Rust code
+generator (the output differs only by the `#![dialect(Rust)]` marker), and it
+needs an external `rattle` toolchain to run.
+
 ## `run_benchmark.sh`
 
 `benches/asm_benchmark.poly` sums 0..1_000_000 -- an honest comparison against

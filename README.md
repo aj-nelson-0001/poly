@@ -8,14 +8,14 @@
 (https://github.com/aj-nelson-0001/poly/actions/workflows/release.yml)
 ![Version](https://img.shields.io/badge/version-2.0--preview-green)
 ![Status](https://img.shields.io/badge/status-Active%20Development-blue)
-![Backend](https://img.shields.io/badge/backends-Rust%20%7C%20C%20%7C%20Asm%20%7C%20JS%20%7C%20Goose%20%7C%20SUBLEQ-black)
+![Backend](https://img.shields.io/badge/backends-Rust%20%7C%20C%20%7C%20Asm%20%7C%20JS%20%7C%20Goose%20%7C%20Rattle%20%7C%20SUBLEQ-black)
 
 ## Overview
 
 Poly is a **thin syntax layer over any systems language.** It handles the simple, boilerplate-heavy parts of programming with
 an
 assembly-inspired syntax. For target-specific or advanced work, users provide definitions in foreign language blocks (`#rust`,
-`#c`, `#asm`, `#js`, `#goose`, or `#subleq`). The parser models additional Rust-oriented constructs, but the supported
+`#c`, `#asm`, `#js`, `#goose`, `#rattle`, or `#subleq`). The parser models additional Rust-oriented constructs, but the supported
 backend and target
 determine what is runnable.
 
@@ -59,9 +59,9 @@ put result
 Foreign blocks provide target-language definitions at file scope. Poly does not parse their bodies; the selected native compiler validates them. Poly owns the generated entry point (`fn main()` for Rust or `int main(void)` for C).
 
 This model currently supports `#rust` for Rust, `#c` for C, `#asm` for
-Linux x86-64 assembly, `#js` for JavaScript, `#goose` for Goose, and `#subleq` for SUBLEQ assembly. Optional
+Linux x86-64 assembly, `#js` for JavaScript, `#goose` for Goose, `#rattle` for Rattle, and `#subleq` for SUBLEQ assembly. Optional
 `extern rust fn ...`, `extern c fn ...`, `extern asm fn ...`,
-`extern js fn ...`, and `extern goose fn ...` declarations add Poly-side
+`extern js fn ...`, `extern goose fn ...`, and `extern rattle fn ...` declarations add Poly-side
 interface checks for foreign calls. `#cpp` syntax is reserved and rejected
 until a C++ backend is designed. The SUBLEQ target accepts `#subleq` blocks
 as inert appended assembly and rejects `extern` declarations.
@@ -70,7 +70,7 @@ See [POLY_SPEC_v2.md](POLY_SPEC_v2.md) for the full specification, [POLY_V2_SUPP
 
 > ⚠️ **`poly` compiles and runs code.** `poly file.poly`, `poly --project`,
 > and `poly --check` all hand the generated code to `rustc`, `cargo`, `cc`,
-> `as`, `node`, or `goose`, and `--check` still executes the build scripts of any `dep`
+> `as`, `node`, `goose`, or `rattle`, and `--check` still executes the build scripts of any `dep`
 > crate. Combined with the verbatim foreign blocks above, running `poly` on a
 > file you did not write is arbitrary code execution. **Never run `poly` on an
 > untrusted `.poly` file**, and in CI treat every `.poly` file in a pull
@@ -81,7 +81,7 @@ See [POLY_SPEC_v2.md](POLY_SPEC_v2.md) for the full specification, [POLY_V2_SUPP
 ## What's New in v2.0 Preview
 
 Poly 2.0 adds target selection with `--target rust`, `--target c`,
-`--target asm`, `--target js`, `--target goose`, and `--target subleq`. Foreign
+`--target asm`, `--target js`, `--target goose`, `--target rattle`, and `--target subleq`. Foreign
 blocks are selected by the target, emitted at file scope, and kept
 opaque to Poly's type checker; the native target compiler validates them.
 
@@ -107,6 +107,12 @@ them, which is useful in CI.
 
 ### Development tree (after 2.0.0-preview.24)
 
+- **The Rattle target (`--target rattle`).** A Rust-dialect target with `.rt`
+  output and a `#![dialect(Rust)]` marker. `#rattle` blocks and
+  `extern rattle fn ...` declarations follow the same rules as Rust, while
+  `requires` contracts are rejected. `--check` runs `rattle check`, with
+  `POLY_RATTLE` as the override; emission warns and continues when the
+  toolchain is missing. See [POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).
 - **`requires { ... }` contracts on Rust functions and methods.** Each clause is
   emitted as an entry `assert!`; provable clauses and eligible loops let array
   indexing skip bounds checks. Other targets reject the clause and name the Rust
@@ -521,11 +527,12 @@ end fn
 | Asm block | `#asm ... #endasm` | Assembly definitions emitted at file scope (Linux x86-64) |
 | JS block | `#js ... #endjs` | JavaScript definitions emitted at module scope |
 | Goose block | `#goose ... #endgoose` | Goose definitions emitted at file scope |
+| Rattle block | `#rattle ... #endrattle` | Rust-dialect definitions emitted at file scope |
 | C++ block | `#cpp ... #endcpp` | Reserved; rejected until a backend exists |
 
 **Rule:** Foreign blocks are top-level target-language definitions and are opaque to Poly. Poly programs declare their own `fn
 main() ... end fn`, which the backends emit as `fn main()` (Rust), `int main(void)` (C), `main:` (asm), `function main()`
-(JS), or `fn main()` (Goose). The native compiler validates foreign contents.
+(JS), `fn main()` (Goose), or `fn main()` with a `#![dialect(Rust)]` marker (Rattle). The native compiler validates foreign contents.
 
 ### I/O System
 
@@ -554,7 +561,7 @@ A program can declare the Cargo crates its `#rust` foreign blocks use with a
 top-level `dep` statement. Only the Rust target has a dependency mechanism:
 `--project` emits the declarations into the generated `Cargo.toml`, and
 `--check` resolves them through Cargo so the program validates standalone. The
-C, asm, JS, and Goose targets reject `dep` declarations with an explanatory warning.
+C, asm, JS, Goose, Rattle, and SUBLEQ targets reject `dep` declarations with an explanatory warning.
 
 The version must be a plain Cargo version requirement (`"1"`, `"0.9"`,
 `"1.0.0"`, `"^1.2"`, `">=1, <2"`). Quotes, braces, brackets, backslashes and
@@ -695,6 +702,7 @@ Poly/
         ├── poly-asm-codegen/          # x86-64 assembly backend (--target asm)
         ├── poly-js-codegen/           # JavaScript backend (--target js)
         ├── poly-goose-codegen/        # Goose backend (--target goose)
+        ├── poly-rattle-codegen/       # Rattle backend (--target rattle)
         ├── poly-subleq-codegen/       # SUBLEQ backend (--target subleq)
         ├── poly-wasm/                 # WebAssembly bindings for the playground
         ├── poly-lsp/                  # Dependency-free JSON-RPC language server
@@ -722,6 +730,7 @@ Poly/
 | [Grammar](POLY_GRAMMAR.md) | Compact v2 grammar accepted by the parser |
 | [Support Matrix](POLY_V2_SUPPORT_MATRIX.md) | Frozen per-target feature contract |
 | [Goose Backend](POLY_GOOSE_BLOCKS.md) | Goose target scope and `#goose` block behavior |
+| [Rattle Backend](POLY_RATTLE_BLOCKS.md) | Rattle target scope and `#rattle` block behavior |
 | [SUBLEQ Backend](POLY_SUBLEQ_BLOCKS.md) | SUBLEQ target scope and `#subleq` block behavior |
 | [Documentation Index](POLY_DOCUMENTATION_INDEX.md) | Maintained vs. historical documents |
 
@@ -729,7 +738,7 @@ Poly/
 
 ## Transpilation
 
-Poly currently targets Rust by default and supports documented C11, assembly, JavaScript, Goose orchestration, and SUBLEQ subsets with `--target c`, `--target asm`, `--target js`, `--target goose`, and `--target subleq`. Every supported Poly construct has a
+Poly currently targets Rust by default and supports documented C11, assembly, JavaScript, Goose orchestration, Rattle, and SUBLEQ subsets with `--target c`, `--target asm`, `--target js`, `--target goose`, `--target rattle`, and `--target subleq`. Every supported Poly construct has a
 direct equivalent in the
 selected target:
 
@@ -874,7 +883,7 @@ Use `poly --emit-rust file.poly` when you want the generated Rust on stdout. Fla
 | `poly --format <file>` | Format output with rustfmt |
 | `poly --diff <file>` | Show diff between unformatted and formatted |
 | `poly --watch <file>` | Watch file and re-transpile on changes |
-| `poly --project <dir> <file>` | Generate a target project: a Rust Cargo project, or a C, asm, JS, Goose, or SUBLEQ project with the matching `--target` |
+| `poly --project <dir> <file>` | Generate a target project: a Rust Cargo project, or a C, asm, JS, Goose, Rattle, or SUBLEQ project with the matching `--target` |
 | `poly --repl` | Start interactive REPL |
 | `poly --help` | Show help message |
 | `poly --version` | Show version information |
@@ -889,6 +898,9 @@ Use `poly --emit-rust file.poly` when you want the generated Rust on stdout. Fla
 | `poly --target goose --emit-goose file.poly` | Emit Goose source to stdout |
 | `poly --target goose file.poly` | Emit Goose source and run it with `goose run` |
 | `poly --target goose --check file.poly` | Validate the Goose backend (requires the `goose` toolchain on `PATH`) |
+| `poly --target rattle --emit-rattle file.poly` | Emit Rattle source to stdout |
+| `poly --target rattle file.poly` | Emit Rattle source and run it with `rattle run` |
+| `poly --target rattle --check file.poly` | Validate the Rattle backend (requires the `rattle` toolchain on `PATH`) |
 | `poly --target subleq --emit-subleq file.poly` | Print generated SUBLEQ assembly to stdout |
 | `poly --target subleq file.poly` | Emit assembly, assemble it, and run it in the embedded VM |
 | `poly --target subleq --check file.poly` | Validate the SUBLEQ backend without running the program |
@@ -912,10 +924,10 @@ Use `poly --emit-rust file.poly` when you want the generated Rust on stdout. Fla
 - **Testing:** Every new language construct or backend change should include tests. Parser tests go in
 `poly-parser/src/parser.rs` (unit tests at bottom of file). Cross-target correctness is verified by differential tests in
 `tests/diff_*.poly` — if a change affects code generation, add or update a differential test that runs through the differential
-targets (rust/c/asm/js; Goose and SUBLEQ are exercised by their own target tests instead).
+targets (rust/c/asm/js; Goose, Rattle, and SUBLEQ are exercised by their own target tests instead).
 - **Backends:** The Rust target (`--target rust`) is the reference implementation. When adding a feature, implement it for Rust
 first, then C/asm/JS. Each backend lives in its own crate (`poly-c-codegen`, `poly-asm-codegen`, `poly-js-codegen`,
-`poly-goose-codegen`, `poly-subleq-codegen`).
+`poly-goose-codegen`, `poly-rattle-codegen`, `poly-subleq-codegen`).
 - **Checker:** The semantic checker in `poly-transpiler/src/checker/` (module split across `mod.rs`, `type_checker.rs`, and
 `helpers.rs`) validates types, scoping, and foreign-call contracts. New builtins or method calls need checker support before
 codegen.

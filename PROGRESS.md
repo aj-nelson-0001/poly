@@ -1,10 +1,36 @@
 # Poly — Session Progress
 
 Working log of improvements made to the Poly compiler, playground, and tooling.
-Last updated: 2026-12-21.
+Last updated: 2026-12-23.
 
 Older entries may show `Vec<T>` annotations for fixed-size arrays; current syntax
 uses `var a := [1, 2, 3]` or `var a [T; N] := ...`.
+
+## Rattle target docs and SUBLEQ VM hot loop (2026-12-23)
+
+- **Rattle target docs**: completed the v2 documentation pass for the preview
+  Rattle target (`--target rattle`, `#rattle` blocks, `extern rattle fn`, `.rt`
+  output with `#![dialect(Rust)]`, `--emit-rattle`, `--check` via `rattle check`
+  with `POLY_RATTLE`, warning-and-continue fallback in the default build, and
+  `--project` layout). Updated `POLY_RATTLE_BLOCKS.md` (new), `README.md`,
+  `POLY_API_REFERENCE.md`, `POLY_ROADMAP_v2.md`, `POLY_TUTORIAL.md`,
+  `POLY_SPEC_v2.md`, `POLY_QUICK_REFERENCE.md`, `POLY_DOCUMENTATION_INDEX.md`,
+  `POLY_BACKEND_DEFECTS.md`, `POLY_TARGET_EXPERIMENT_SIEVE.md`,
+  `benches/README.md`, `TODO.md`, `CHANGELOG.md`, and
+  `POLY_V2_PREVIEW_RELEASE_NOTES.md`. Corrected the remaining stale target
+  lists for Rattle and SUBLEQ.
+- **SUBLEQ VM hot loop** (`compiler/crates/poly-subleq-codegen/src/vm.rs`):
+  merged the two operand range checks into one unsigned test and read/write
+  validated cells through raw pointers in the hot loop. The cold path keeps
+  the original `BadCell`/device error order, and `BadPc` fetch handling is
+  unchanged. The 10M release timing was noisy and showed no reliable gain, so
+  no speedup is claimed.
+- **Checks**: `python3 scripts/check_markdown.py`, `python3
+  scripts/check_poly_examples.py --poly-bin compiler/target/release/poly`,
+  `python3 scripts/check_backends.py`, `cargo test -p poly-subleq-codegen -q`,
+  `cargo test -p poly-cli --test subleq_target_tests -q`, `cargo test -p
+  poly-rattle-codegen -q`, and `cargo test -p poly-cli --test
+  rattle_target_tests -q`. Nothing was committed.
 
 ## `requires` contracts, SUBLEQ optimizations, and the 1M sieve benchmark (2026-12-21)
 

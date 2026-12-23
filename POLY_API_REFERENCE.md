@@ -169,6 +169,10 @@ end fn
 
 `#goose` blocks are accepted only for `--target goose` and are emitted into the
 generated Goose program (see [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md)).
+`#rattle` blocks are accepted only for `--target rattle`; they use Rust syntax
+and are copied into the generated Rattle source (`.rt`, marked
+`#![dialect(Rust)]`). The target reuses the Rust backend surface and rejects
+`requires` contracts; see [POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).
 `#cpp` is explicitly rejected. Foreign calls without declarations remain opaque to
 Poly semantic checking; the selected target's compiler validates the actual call
 after generation.
@@ -192,6 +196,8 @@ poly --target c --emit-c program.poly
 poly --target asm --emit-asm program.poly
 poly --target js --emit-js program.poly
 poly --target goose --emit-goose program.poly
+poly --target rattle --emit-rattle program.poly
+poly --target rattle --check program.poly
 poly --target subleq --check program.poly
 poly --target subleq --emit-subleq program.poly
 poly --tokens program.poly
@@ -212,6 +218,13 @@ The SUBLEQ backend (`--target subleq`) lowers a scalar, loop-friendly subset to 
 in the compiler; `--emit-subleq` prints the assembly without running it. It needs no external toolchain, but it rejects
 foreign declarations and the broader Poly surface — see [POLY_SUBLEQ_BLOCKS.md](POLY_SUBLEQ_BLOCKS.md) for its supported
 constructs.
+
+The Rattle backend (`--target rattle`) emits Rust-dialect source from `#rattle`
+blocks and `extern rattle fn` declarations. `--emit-rattle` prints the source
+without compiling; `--check` validates it with `rattle check` (set
+`POLY_RATTLE` to choose the compiler). The default build warns and continues
+when the toolchain is missing. `--project` writes `main.rt`, `main.poly`, and a
+README. See [POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).
 
 ## Errors and Results
 

@@ -12,6 +12,12 @@ All notable changes to the Poly language compiler will be documented in this fil
   `get_unchecked`/`get_unchecked_mut` when the clauses (or a provable loop
   range) remove the bounds check. Other targets reject the clause with a
   diagnostic that names the Rust target.
+- **Rattle target preview.** `--target rattle` emits Rust-dialect source with a
+  `#![dialect(Rust)]` marker as `.rt` files. `#rattle` blocks and
+  `extern rattle fn` declarations reuse the Rust code generator; `requires`
+  contracts are rejected. `--check` runs `rattle check` (override the compiler
+  with `POLY_RATTLE`), and the default build warns and continues when the
+  toolchain is missing. `--project` writes `main.rt`, `main.poly`, and a README.
 - **SUBLEQ codegen optimizations.** The generator tracks compile-time
   constants, folds constant expressions, updates `x := x + e`-style
   self-assignments in place, specializes constant multiplication and division,
@@ -23,6 +29,9 @@ All notable changes to the Poly language compiler will be documented in this fil
 
 ### Changed
 
+- **SUBLEQ VM hot loop.** The VM checks both operand addresses with one
+  unsigned range test and reads and writes validated cells through raw
+  pointers; error ordering on the cold path is unchanged.
 - **Sieve variants and benchmark support 1M primes.** `Sieve-subleq.poly` is a
   segmented odd-only sieve over a fixed array with `NO_PRINT`; `Sieve-asm.poly`
   gains the same `NO_PRINT` switch. `benches/sieve100/run-benchmark.sh` now

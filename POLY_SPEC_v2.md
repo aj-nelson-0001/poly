@@ -1,6 +1,6 @@
 # Poly Language Specification v2.0
 
-*A minimal, assembly-inspired meta-language that transpiles to Rust, C, assembly, JavaScript, Goose, or SUBLEQ.*
+*A minimal, assembly-inspired meta-language that transpiles to Rust, C, assembly, JavaScript, Goose, Rattle, or SUBLEQ.*
 
 ---
 
@@ -9,14 +9,14 @@
 Poly is a **thin syntax layer over any systems language.** It handles the simple, boilerplate-heavy parts of programming with
 an
 assembly-inspired syntax. For everything else — generics, async, closures, traits, pattern matching — users provide definitions
-in foreign language blocks (`#rust`, `#c`, `#asm`, `#js`, `#goose`, `#subleq`).
+in foreign language blocks (`#rust`, `#c`, `#asm`, `#js`, `#goose`, `#rattle`, `#subleq`).
 
 **Core principles:**
 1. Poly provides the orchestration. Foreign blocks provide the definitions.
 2. One Poly source file produces one complete source file in the target language.
 3. No heap by default. Fixed-size values are the default; heap-backed forms are explicit and are being removed slice by slice.
 4. Explicit is better than implicit.
-5. Language-agnostic: Poly currently targets Rust, C, assembly, JavaScript, Goose, and SUBLEQ; other backends (such as C++)
+5. Language-agnostic: Poly currently targets Rust, C, assembly, JavaScript, Goose, Rattle, and SUBLEQ; other backends (such as C++)
 are reserved for future design.
 
 ---
@@ -55,9 +55,11 @@ end fn
 The same model covers `--target c` with `#c` blocks and `extern c fn`
 declarations, `--target asm` with `#asm` blocks and `extern asm fn`
 declarations, `--target js` with `#js` blocks and `extern js fn`
-declarations, and `--target goose` with `#goose` blocks and `extern
-goose fn` declarations. The Goose backend is a preview subset scoped by
-[POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md).
+declarations, `--target goose` with `#goose` blocks and `extern
+goose fn` declarations, and `--target rattle` with `#rattle` blocks and
+`extern rattle fn` declarations. The Goose backend is a preview subset
+scoped by [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md); Rattle is a
+Rust dialect scoped by [POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).
 
 ### Foreign Blocks
 
@@ -86,13 +88,13 @@ struct Config {
 - No executable statements — only declarations
 - Multiple blocks for the selected language are allowed; they are emitted in order.
 - `#rust` is selected by `--target rust`; `#c` is selected by `--target c`; `#asm` by `--target asm`; `#js` by
-  `--target js`; `#goose` by `--target goose`; `#subleq` by `--target subleq`. Blocks for non-selected languages are removed
+  `--target js`; `#goose` by `--target goose`; `#rattle` by `--target rattle`; `#subleq` by `--target subleq`. Blocks for non-selected languages are removed
   before checking and generation.
 - `#cpp` is reserved for a future backend; any source containing a `#cpp` block is rejected with an explicit
 unsupported-backend
 diagnostic.
 - `extern rust fn ...`, `extern c fn ...`, `extern asm fn ...`,
-  `extern js fn ...`, and `extern goose fn ...` declarations are optional
+  `extern js fn ...`, `extern goose fn ...`, and `extern rattle fn ...` declarations are optional
   top-level interface contracts for foreign calls. They are checked by Poly
   and are not emitted. There is no `extern subleq fn`: the SUBLEQ backend
   rejects foreign declarations, and a `#subleq` block is appended verbatim
@@ -180,6 +182,7 @@ poly --target c program.poly
 poly --target asm program.poly
 poly --target js program.poly
 poly --target goose program.poly
+poly --target rattle program.poly
 poly --target subleq program.poly
 ~~~
 
@@ -451,7 +454,7 @@ distinguishes a range loop from an infinite loop whose first statement begins
 with an identifier: a body statement like `acc := acc + 1` or `tick()` keeps
 the loop infinite.
 
-**Step semantics** (identical on every target — rust, c, asm, js, goose):
+**Step semantics** (identical on every target):
 
 - A **literal** step's sign is known at compile time: a negative step iterates
   downward from the start bound, a positive step upward. The direction is fixed

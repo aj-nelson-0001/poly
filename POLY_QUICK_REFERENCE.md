@@ -158,8 +158,8 @@ These string forms are still heap-backed in the current Rust backend (`String`, 
 fixed-size string slice is pending. C materializes concat with an emitted `poly_concat` helper and `.len()` via
 `strlen`; asm uses a static bump arena (`_str_arena`) for concat results. The JS target maps everything to native
 string operations. The Goose target lowers concat to `str(...)` and supports integer `.to_string()`, `.len()`, and
-`.push`; other method calls are rejected with a `#goose` hint. Interpolation lowers to concatenation on every
-target (C formats through `printf`).
+`.push`; other method calls are rejected with a `#goose` hint. Rattle uses the Rust string lowering with a
+`#![dialect(Rust)]` marker. Interpolation lowers to concatenation on every target (C formats through `printf`).
 
 ## Arrays and Heap-Backed Types
 
@@ -189,7 +189,7 @@ dep alsa = "0.9"
 
 Program-scope `dep name = "version"` declarations name the Cargo crates the foreign blocks use. `--project`
 emits them into `Cargo.toml`; `--check` resolves them through Cargo so the program validates standalone. They
-are ignored by the C, asm, JS, and Goose backends. `--project` also writes a `.poly-generated` marker
+are ignored by the C, asm, JS, Goose, Rattle, and SUBLEQ backends. `--project` also writes a `.poly-generated` marker
 recording the owning source path relative to the generated project (e.g. `source=../../tetris.poly`); a
 default build only refreshes directories whose marker resolves to the source being built.
 
@@ -226,7 +226,7 @@ and can elide array bounds checks that the clauses prove; other targets reject
 `requires` with a diagnostic.
 
 Foreign blocks must be at program scope and are emitted verbatim for the selected target. The block kinds are
-`#rust`, `#c`, `#asm`, `#js`, and `#goose`. Add `extern rust fn ...` or `extern c fn ...` at program scope
+`#rust`, `#c`, `#asm`, `#js`, `#goose`, `#rattle`, and `#subleq`. Add `extern rust fn ...` or `extern c fn ...` at program scope
 when Poly-side argument and return checks are useful; declarations are not emitted. `#cpp` is rejected
 because no C++ backend exists.
 
@@ -235,8 +235,11 @@ generic types, async functions, matches, and collections. The C target supports 
 functions, plain structs, arithmetic, conditions, loops, and stdout/stderr. The Goose target is a preview
 subset that follows the JS surface plus vector literals and mutators — see
 [POLY_GOOSE_BLOCKS.md](POLY_GOOSE_BLOCKS.md). The same helper on the Goose target uses `#goose` /
-`#endgoose` and an `extern goose fn ...` declaration. Set `POLY_CC` when the C compiler is not named `cc`,
-and `POLY_GOOSE` when the Goose compiler is not named `goose`.
+`#endgoose` and an `extern goose fn ...` declaration. The Rattle target is a Rust dialect with
+`.rt` output, a `#![dialect(Rust)]` marker, `#rattle` / `#endrattle` blocks, and `extern rattle fn ...`
+declarations; it rejects `requires` contracts. See [POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md). Set
+`POLY_CC` when the C compiler is not named `cc`, `POLY_GOOSE` when the Goose compiler is not named
+`goose`, and `POLY_RATTLE` when the Rattle compiler is not named `rattle`.
 
 ## CLI
 
@@ -248,6 +251,7 @@ poly --target c --emit-c program.poly      # print the generated C source
 poly --target asm --emit-asm program.poly  # print the generated x86-64 assembly
 poly --target js --emit-js program.poly    # print the generated JavaScript
 poly --target goose --emit-goose program.poly  # print the generated Goose source
+poly --target rattle --emit-rattle program.poly  # print the generated Rattle source
 poly --tokens program.poly                 # show lexer tokens
 poly --ast program.poly                    # show the parsed AST
 ~~~
@@ -268,6 +272,9 @@ is rejected so it cannot silently validate a backend you did not mean.
 | `poly --target c --project DIR file.poly` | Generate and build a C project |
 | `poly --target goose --emit-goose file.poly` | Print Goose output |
 | `poly --target goose --check file.poly` | Check generated Goose with `goose check` |
+| `poly --target rattle --emit-rattle file.poly` | Print Rattle output |
+| `poly --target rattle --check file.poly` | Check generated Rattle with `rattle check` |
+| `poly --target rattle file.poly` | Emit Rattle source and run it with `rattle run` |
 | `poly --tokens file.poly` | Print lexer tokens |
 | `poly --ast file.poly` | Print the parsed AST |
 | `poly --ir file.poly` | Print optimized Rust IR output |
@@ -278,7 +285,7 @@ is rejected so it cannot silently validate a backend you did not mean.
 
 - Use `:=` to initialize or assign; use `=` to compare.
 - Close blocks with `end if`, `end loop`, `end while`, or `end fn`.
-- Keep `#rust`, `#c`, `#asm`, `#js`, and `#goose` blocks at top level.
+- Keep `#rust`, `#c`, `#asm`, `#js`, `#goose`, and `#rattle` blocks at top level.
 - Use `put value to "file" -append` (or `-prepend`), not legacy redirection operators.
 - Depth-limit messages (`Maximum nested ... depth`) mean generated-style nesting; flatten the structure
   instead of re-chaining `else if` arms.
@@ -300,5 +307,5 @@ end fn
 ~~~
 
 `#` starts a comment unless it names a foreign block: a line beginning `#rust`,
-`#c`, `#asm`, `#js`, or `#goose` opens a foreign block instead. Comments inside a
+`#c`, `#asm`, `#js`, `#goose`, or `#rattle` opens a foreign block instead. Comments inside a
 foreign block belong to the target language and are copied verbatim.

@@ -182,7 +182,9 @@ test.
 - CI: `.github/workflows/ci.yml` runs the runner on Linux against the release
   binary. The runner resolves `POLY` to an absolute path before changing
   directory and skips targets whose toolchain (`cargo`, `node`, `goose`) is
-  absent, so the step stays portable.
+  absent, so the step stays portable. Rattle has its own CLI coverage in
+  `compiler/crates/poly-cli/tests/rattle_target_tests.rs` and no variant in the
+  sieve runner.
 
 ## Not defects, but limits worth knowing
 
@@ -198,3 +200,6 @@ sieve is not portable:
   `rust`, `c` (via `#c`), and `subleq` read stdin.
 - `subleq` collapses values to one cell and inlines functions, so an early
   `return` is rejected there rather than supported.
+- `rattle` reuses the Rust backend surface and has no sieve variant, so this
+  list adds no separate Rattle entry; see
+  [POLY_RATTLE_BLOCKS.md](POLY_RATTLE_BLOCKS.md).

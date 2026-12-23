@@ -1,0 +1,16 @@
+[package]
+name = "poly-rattle-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rattle code generator for the Poly language"
+
+[dependencies]
+poly-parser.workspace = true
+poly-intermediate-representation.workspace = true
+
+[dev-dependencies]
+poly-lexer.workspace = true
+
+[lints]
+workspace = true

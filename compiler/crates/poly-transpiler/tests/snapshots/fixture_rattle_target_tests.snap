@@ -1,0 +1,65 @@
+#![dialect(Rust)]
+// Generated from Poly source code
+#![allow(unused_variables, unused_mut, unused_imports, dead_code, unused_parens, unreachable_patterns)]
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn plus(a: i32, b: i32) -> i32 {
+    return (a).wrapping_add(b);
+}
+
+fn main() {
+    let mut x: i32 = 21;
+    println!("{}", double_value(x));
+    println!("{}", greet(String::from("world")));
+    let mut total: i32 = 0;
+    for i in 1..=5 {
+    total = (total + i);
+}
+    println!("{}", total);
+    if (total == 15) {
+    println!("{}", 1);
+} else {
+    println!("{}", 0);
+}
+
+    for j in 0..=2 {
+    println!("{}", j);
+}
+    for k in vec![10, 20] {
+    println!("{}", k);
+}
+    let mut n: i32 = 5;
+    println!("{}", format!("{:?}", n));
+    let mut square: i32 = (n).wrapping_pow((2) as u32);
+    println!("{}", square);
+    let mut p: Point = Point { x: 3, y: 4 };
+    println!("{}", (p.x + p.y));
+    match 2 {
+    1 => {
+        println!("{}", String::from("one"));
+    },
+    2 => {
+        println!("{}", String::from("two"));
+    },
+    _ => {
+        println!("{}", String::from("other"));
+    },
+}
+    let mut v: Vec<i32> = vec![1, 2];
+    v.push(3);
+    println!("{}", (v.len() as i32));
+    println!("{}", plus(2, 3));
+}
+
+fn double_value(n: i32) -> i32 {
+    return n * 2;
+}
+
+fn greet(name: &str) -> String {
+    return format!("hello {}", name);
+}
+

@@ -137,26 +137,40 @@ fn run(
         };
         steps += 1;
 
+        // Hot path: both operands are in-range cell addresses. Unsigned
+        // comparison rejects negative addresses and addresses past the end
+        // in one check each, so a normal step does two compares instead of
+        // four.
+        if (a as u64) < width && (b as u64) < width {
+            let source = a as usize;
+            let target = b as usize;
+            // SAFETY: both indexes passed the unsigned range checks above,
+            // so they are below `length`. Both reads happen before the store,
+            // so aliasing operands behave as before.
+            let value = unsafe {
+                let ptr = memory.as_mut_ptr();
+                let value = (*ptr.add(target)).wrapping_sub(*ptr.add(source));
+                *ptr.add(target) = value;
+                value
+            };
+            if value > 0 {
+                pc += 3;
+                continue;
+            }
+            if c < 0 {
+                return Ok(Outcome::Halted { steps });
+            }
+            pc = c as usize;
+            continue;
+        }
+
+        // Cold path: devices (-1) and invalid addresses. Keep the original
+        // error order: `a` is checked before `b`.
         if a >= 0 && b >= 0 {
             if (a as u64) >= width {
                 return Err(VmError::BadCell(a));
             }
-            if (b as u64) >= width {
-                return Err(VmError::BadCell(b));
-            }
-            let source = a as usize;
-            let target = b as usize;
-            let value = memory[target].wrapping_sub(memory[source]);
-            memory[target] = value;
-            if value <= 0 {
-                if c < 0 {
-                    return Ok(Outcome::Halted { steps });
-                }
-                pc = c as usize;
-            } else {
-                pc += 3;
-            }
-            continue;
+            return Err(VmError::BadCell(b));
         }
 
         if a == -1 {

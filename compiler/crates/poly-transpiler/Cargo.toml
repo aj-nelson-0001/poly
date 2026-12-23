@@ -6,14 +6,15 @@ license.workspace = true
 description = "Rust code generator for the Poly programming language"
 
 [features]
-# The Goose and asm backends are optional so size-sensitive consumers (the
-# browser playground via poly-wasm) can compile them out; every native
-# consumer -- CLI, LSP, tests -- keeps both by default. The playground never
-# offers `asm`, and the module cannot run x86-64 assembly, so shipping the
-# backend there only costs download size.
-default = ["goose", "asm"]
+# The Goose, Rattle, and asm backends are optional so size-sensitive
+# consumers (the browser playground via poly-wasm) can compile them out;
+# every native consumer -- CLI, LSP, tests -- keeps them by default. The
+# playground never offers `asm` or `rattle`, so shipping those backends there
+# only costs download size.
+default = ["goose", "asm", "rattle"]
 goose = ["dep:poly-goose-codegen"]
 asm = ["dep:poly-asm-codegen"]
+rattle = ["dep:poly-rattle-codegen"]
 
 [dependencies]
 poly-lexer.workspace = true
@@ -25,6 +26,7 @@ poly-asm-codegen = { workspace = true, optional = true }
 thiserror.workspace = true
 poly-js-codegen.workspace = true
 poly-goose-codegen = { workspace = true, optional = true }
+poly-rattle-codegen = { workspace = true, optional = true }
 poly-subleq-codegen.workspace = true
 
 [lints]

@@ -11,28 +11,53 @@ use poly_parser::{Parser, Program};
 use crate::checker::check_program;
 use crate::source_map::SourceMap;
 
-/// Target list advertised in error messages. The Goose and asm backends are
-/// default features that size-sensitive consumers (the playground wasm) disable,
-/// so the advertised set follows the compiled feature set rather than being
-/// fixed -- a build without them must not advertise targets it cannot reach.
-const SUPPORTED_TARGETS: &str = match (cfg!(feature = "asm"), cfg!(feature = "goose")) {
-    (true, true) => "rust, c, asm, js, goose, subleq",
-    (true, false) => "rust, c, asm, js, subleq",
-    (false, true) => "rust, c, js, goose, subleq",
-    (false, false) => "rust, c, js, subleq",
+/// Target list advertised in error messages. The Goose, Rattle, and asm
+/// backends are default features that size-sensitive consumers (the
+/// playground wasm) disable, so the advertised set follows the compiled
+/// feature set rather than being fixed -- a build without them must not
+/// advertise targets it cannot reach.
+const SUPPORTED_TARGETS: &str = match (
+    cfg!(feature = "asm"),
+    cfg!(feature = "goose"),
+    cfg!(feature = "rattle"),
+) {
+    (true, true, true) => "rust, c, asm, js, goose, rattle, subleq",
+    (true, true, false) => "rust, c, asm, js, goose, subleq",
+    (true, false, true) => "rust, c, asm, js, rattle, subleq",
+    (true, false, false) => "rust, c, asm, js, subleq",
+    (false, true, true) => "rust, c, js, goose, rattle, subleq",
+    (false, true, false) => "rust, c, js, goose, subleq",
+    (false, false, true) => "rust, c, js, rattle, subleq",
+    (false, false, false) => "rust, c, js, subleq",
 };
 
-const CPP_RESERVED: &str = match (cfg!(feature = "asm"), cfg!(feature = "goose")) {
-    (true, true) => {
+const CPP_RESERVED: &str = match (
+    cfg!(feature = "asm"),
+    cfg!(feature = "goose"),
+    cfg!(feature = "rattle"),
+) {
+    (true, true, true) => {
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js, goose, rattle, subleq"
+    }
+    (true, true, false) => {
         "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js, goose, subleq"
     }
-    (true, false) => {
+    (true, false, true) => {
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js, rattle, subleq"
+    }
+    (true, false, false) => {
         "#cpp blocks are reserved for a future backend; supported targets are rust, c, asm, js, subleq"
     }
-    (false, true) => {
+    (false, true, true) => {
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, js, goose, rattle, subleq"
+    }
+    (false, true, false) => {
         "#cpp blocks are reserved for a future backend; supported targets are rust, c, js, goose, subleq"
     }
-    (false, false) => {
+    (false, false, true) => {
+        "#cpp blocks are reserved for a future backend; supported targets are rust, c, js, rattle, subleq"
+    }
+    (false, false, false) => {
         "#cpp blocks are reserved for a future backend; supported targets are rust, c, js, subleq"
     }
 };
@@ -170,11 +195,38 @@ impl Transpiler {
         poly_goose_codegen::transpile(&program)
     }
 
-    /// Transpile Poly source to the selected target (`rust`, `c`, `asm`, `js`, `goose`, or `subleq`).
+    /// Transpile a parsed program to Rattle after checking Poly semantics.
     ///
-    /// `asm` and `goose` are cargo features: builds that turn them off (the
-    /// playground wasm) report them as unavailable rather than silently
-    /// accepting a target they cannot compile.
+    /// Rattle is a Rust dialect: selected `#rattle` blocks and `extern rattle`
+    /// declarations are normalized to Rust, then the Rust IR pipeline emits
+    /// source with a `#![dialect(Rust)]` marker.
+    #[cfg(feature = "rattle")]
+    pub fn transpile_rattle_checked(&self, source: &str) -> Result<String, String> {
+        let program = Self::parse_target(source, "rattle")?;
+        check_program(&program).map_err(|errors| {
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        poly_rattle_codegen::transpile(&program)
+    }
+
+    /// Builds without the `rattle` feature (for example the browser
+    /// playground) reject the target explicitly.
+    #[cfg(not(feature = "rattle"))]
+    pub fn transpile_rattle_checked(&self, _source: &str) -> Result<String, String> {
+        Err(format!(
+            "The rattle target is not part of this build. Supported targets: {SUPPORTED_TARGETS}"
+        ))
+    }
+
+    /// Transpile Poly source to the selected target (`rust`, `c`, `asm`, `js`, `goose`, `rattle`, or `subleq`).
+    ///
+    /// `asm`, `goose`, and `rattle` are cargo features: builds that turn them
+    /// off (the playground wasm) report them as unavailable rather than
+    /// silently accepting a target they cannot compile.
     ///
     /// Each alias (for example `rs` for `rust`) maps onto the same checked
     /// entry point; unknown targets get a helpful error rather than a panic.
@@ -185,6 +237,7 @@ impl Transpiler {
             "asm" | "s" | "S" => self.transpile_asm_checked(source),
             "js" | "mjs" => self.transpile_js_checked(source),
             "subleq" => self.transpile_subleq_checked(source),
+            "rattle" => self.transpile_rattle_checked(source),
             #[cfg(feature = "goose")]
             "goose" => self.transpile_goose_checked(source),
             other => Err(format!(

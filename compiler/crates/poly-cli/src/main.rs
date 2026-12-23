@@ -24,6 +24,7 @@ enum Target {
     Asm,
     Js,
     Goose,
+    Rattle,
     Subleq,
 }
 
@@ -37,9 +38,10 @@ impl Target {
             "asm" | "s" | "S" => Ok(Target::Asm),
             "js" | "mjs" => Ok(Target::Js),
             "goose" => Ok(Target::Goose),
+            "rattle" => Ok(Target::Rattle),
             "subleq" => Ok(Target::Subleq),
             other => bail!(
-                "Unknown target '{}'. Supported targets: rust, c, asm, js, goose, subleq",
+                "Unknown target '{}'. Supported targets: rust, c, asm, js, goose, rattle, subleq",
                 other
             ),
         }
@@ -55,6 +57,8 @@ impl Target {
             // Goose emits Goose source, which uses the `.goose` extension
             // (see github.com/aardappel/goose).
             Target::Goose => "goose",
+            // Rattle emits Rust-dialect source, which uses the `.rt` extension.
+            Target::Rattle => "rt",
             Target::Subleq => "subleq",
         }
     }
@@ -67,6 +71,7 @@ impl Target {
             Target::Asm => "asm",
             Target::Js => "js",
             Target::Goose => "goose",
+            Target::Rattle => "rattle",
             Target::Subleq => "subleq",
         }
     }
@@ -149,6 +154,7 @@ fn parse_args(raw_args: &[String]) -> Result<ParsedArgs> {
             "--emit-asm" => emit_target = Some(Target::Asm),
             "--emit-js" => emit_target = Some(Target::Js),
             "--emit-goose" => emit_target = Some(Target::Goose),
+            "--emit-rattle" => emit_target = Some(Target::Rattle),
             "--emit-subleq" => emit_target = Some(Target::Subleq),
             "--intermediate-representation" | "--ir" => {
                 command = Some(Command::IntermediateRepresentation)
@@ -246,7 +252,7 @@ fn main() -> Result<()> {
         eprintln!();
         eprintln!("Options:");
         eprintln!(
-            "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose, subleq)"
+            "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose, rattle, subleq)"
         );
         eprintln!("  --strict          Reject foreign calls without an explicit `extern <target> fn` declaration");
         eprintln!("  --tokens          Print tokens and exit");
@@ -257,6 +263,7 @@ fn main() -> Result<()> {
         eprintln!("  --emit-asm        Print transpiled x86-64 assembly instead of compiling");
         eprintln!("  --emit-js         Print transpiled JavaScript instead of compiling");
         eprintln!("  --emit-goose      Print transpiled Goose instead of compiling");
+        eprintln!("  --emit-rattle     Print transpiled Rattle instead of compiling");
         eprintln!("  --emit-subleq     Print transpiled SUBLEQ assembly instead of compiling");
         eprintln!(
             "  --steps           Print the executed SUBLEQ instruction count (subleq target)"
@@ -297,7 +304,7 @@ fn main() -> Result<()> {
             println!();
             println!("Options:");
             println!(
-                "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose, subleq)"
+                "  --target <lang>   Target language (default: rust; options: rust, c, asm, js, goose, rattle, subleq)"
             );
             println!("  --strict          Reject foreign calls without an explicit `extern <target> fn` declaration");
             println!("  --tokens          Print tokens and exit");
@@ -308,6 +315,7 @@ fn main() -> Result<()> {
             println!("  --emit-asm        Print transpiled x86-64 assembly instead of compiling");
             println!("  --emit-js         Print transpiled JavaScript instead of compiling");
             println!("  --emit-goose      Print transpiled Goose instead of compiling");
+            println!("  --emit-rattle     Print transpiled Rattle instead of compiling");
             println!("  --emit-subleq     Print transpiled SUBLEQ assembly instead of compiling");
             println!(
                 "  --steps           Print the executed SUBLEQ instruction count (subleq target)"
@@ -338,6 +346,7 @@ fn main() -> Result<()> {
             println!("  asm               Transpile to x86-64 assembly (Linux syscalls)");
             println!("  js                Transpile to JavaScript (Node / browser)");
             println!("  goose             Transpile to Goose (github.com/aardappel/goose)");
+            println!("  rattle            Transpile to Rattle (Rust dialect)");
             println!(
                 "  subleq            Transpile to SUBLEQ assembly and run it in the embedded VM"
             );
@@ -527,6 +536,9 @@ fn main() -> Result<()> {
                                 // Goose emits Goose source, validated by the
                                 // `goose` compiler's typechecker.
                                 Target::Goose => verify_goose_compiles(&code),
+                                // Rattle is Rust syntax with a dialect marker,
+                                // validated by the `rattle` compiler.
+                                Target::Rattle => verify_rattle_compiles(&code),
                                 Target::Subleq => verify_subleq_compiles(&code),
                             };
                             match compile_result {
@@ -663,6 +675,14 @@ fn main() -> Result<()> {
                     generate_goose_project(&source_path, &output_dir)?;
                     println!(
                         "Generated Goose project at {} (source: {})",
+                        output_dir.display(),
+                        source_path.display()
+                    );
+                }
+                Target::Rattle => {
+                    generate_rattle_project(&source_path, &output_dir)?;
+                    println!(
+                        "Generated Rattle project at {} (source: {})",
                         output_dir.display(),
                         source_path.display()
                     );
@@ -860,6 +880,43 @@ fn main() -> Result<()> {
                         Ok(status) => process::exit(status.code().unwrap_or(1)),
                         Err(error) => eprintln!(
                             "Warning: could not run {goose} (set POLY_GOOSE to override): {error}"
+                        ),
+                    }
+                }
+                Target::Rattle => {
+                    // Rattle is a Rust dialect; the `.rt` artifact is checked
+                    // with `rattle check` and run with `rattle run`.
+                    let output_path = custom_output
+                        .clone()
+                        .unwrap_or_else(|| path.with_extension("rt"));
+                    let source = std::fs::read_to_string(&path)
+                        .with_context(|| format!("Failed to read file: {}", path.display()))?;
+                    warn_dependencies_ignored(&source, &target);
+                    let code = poly_transpiler::Transpiler::new()
+                        .transpile_rattle_checked(&source)
+                        .map_err(|e| anyhow::anyhow!(e))?;
+                    std::fs::write(&output_path, &code)
+                        .with_context(|| format!("Failed to write {}", output_path.display()))?;
+                    match verify_rattle_compiles(&code) {
+                        Ok(()) => {}
+                        Err(error) => {
+                            eprintln!("Warning: Rattle typecheck unavailable: {error}")
+                        }
+                    }
+                    println!("Generated {} -> {}", path.display(), output_path.display());
+                    // A missing rattle compiler degrades to a warning; a
+                    // failing program propagates its exit status.
+                    let rattle =
+                        std::env::var("POLY_RATTLE").unwrap_or_else(|_| "rattle".to_string());
+                    match std::process::Command::new(&rattle)
+                        .arg("run")
+                        .arg(&output_path)
+                        .status()
+                    {
+                        Ok(status) if status.success() => {}
+                        Ok(status) => process::exit(status.code().unwrap_or(1)),
+                        Err(error) => eprintln!(
+                            "Warning: could not run {rattle} (set POLY_RATTLE to override): {error}"
                         ),
                     }
                 }
@@ -1845,6 +1902,62 @@ goose run main.goose\n\
     Ok(())
 }
 
+/// Generate a standalone Rattle project from a Poly source file: the emitted
+/// Rattle source artifact, the original Poly source, and a README. There is no
+/// build system to generate; `rattle run main.rt` runs the project.
+fn generate_rattle_project(source_path: &Path, output_dir: &Path) -> Result<()> {
+    if source_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        != Some("poly")
+    {
+        bail!(
+            "Source file must have a .poly extension: {}",
+            source_path.display()
+        );
+    }
+    let source = std::fs::read_to_string(source_path)
+        .with_context(|| format!("Failed to read source file: {}", source_path.display()))?;
+    let code = poly_transpiler::Transpiler::new()
+        .transpile_rattle_checked(&source)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    warn_dependencies_ignored(&source, &Target::Rattle);
+    if output_dir.exists() && output_dir.read_dir()?.next().is_some() {
+        bail!(
+            "Refusing to overwrite existing files in {}",
+            output_dir.display()
+        );
+    }
+    std::fs::create_dir_all(output_dir).with_context(|| {
+        format!(
+            "Failed to create project directory: {}",
+            output_dir.display()
+        )
+    })?;
+    std::fs::write(output_dir.join("main.rt"), &code)
+        .with_context(|| format!("Failed to write main.rt in {}", output_dir.display()))?;
+    std::fs::copy(source_path, output_dir.join("main.poly"))
+        .with_context(|| format!("Failed to copy source into {}", output_dir.display()))?;
+    let readme = format!(
+        "# Poly Rattle project\n\
+\n\
+Generated from `{}`.\n\
+\n\
+## Run\n\
+\n\
+```\n\
+\nrattle run main.rt\n\
+```\n",
+        source_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    );
+    std::fs::write(output_dir.join("README.md"), &readme)
+        .with_context(|| format!("Failed to write README.md in {}", output_dir.display()))?;
+    Ok(())
+}
+
 /// Generate a standalone SUBLEQ project from a Poly source file: the emitted
 /// assembly, the original Poly source, and a README. There is no external
 /// toolchain to invoke; `poly main.poly` reassembles and runs it in the
@@ -2009,6 +2122,30 @@ fn verify_goose_compiles(code: &str) -> Result<()> {
     let _ = std::fs::remove_dir_all(&temp_dir);
     let output = output.map_err(|error| {
         anyhow::anyhow!("failed to run `{goose}` (set POLY_GOOSE to override): {error}")
+    })?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!(
+            String::from_utf8_lossy(&output.stderr).to_string()
+        ))
+    }
+}
+
+/// Typecheck generated Rattle source with the `rattle` compiler's
+/// `rattle check` command. `POLY_RATTLE` overrides the binary path.
+fn verify_rattle_compiles(code: &str) -> Result<()> {
+    let temp_dir = create_private_temp_dir("poly_rattle")?;
+    let source_path = temp_dir.join("check.rt");
+    std::fs::write(&source_path, code).context("Failed to write temporary Rattle source")?;
+    let rattle = std::env::var("POLY_RATTLE").unwrap_or_else(|_| "rattle".to_string());
+    let output = std::process::Command::new(&rattle)
+        .arg("check")
+        .arg(&source_path)
+        .output();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let output = output.map_err(|error| {
+        anyhow::anyhow!("failed to run `{rattle}` (set POLY_RATTLE to override): {error}")
     })?;
     if output.status.success() {
         Ok(())
@@ -2405,8 +2542,10 @@ mod tests {
     fn target_parsing_supports_rust_and_c() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(Target::from_str("rust")?, Target::Rust);
         assert_eq!(Target::from_str("c")?, Target::C);
+        assert_eq!(Target::from_str("rattle")?, Target::Rattle);
         assert!(Target::from_str("cpp").is_err());
         assert_eq!(Target::C.extension(), "c");
+        assert_eq!(Target::Rattle.extension(), "rt");
         Ok(())
     }
 
@@ -2462,6 +2601,15 @@ mod tests {
         let parsed = parse_args(&raw)?;
         assert_eq!(parsed.command, Command::Emit);
         assert_eq!(parsed.target, Target::Js);
+
+        let raw = vec![
+            "poly".to_string(),
+            "--emit-rattle".to_string(),
+            "file.poly".to_string(),
+        ];
+        let parsed = parse_args(&raw)?;
+        assert_eq!(parsed.command, Command::Emit);
+        assert_eq!(parsed.target, Target::Rattle);
         Ok(())
     }
 

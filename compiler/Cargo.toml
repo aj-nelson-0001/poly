@@ -13,6 +13,7 @@ members = [
     "crates/poly-asm-codegen",
     "crates/poly-js-codegen",
     "crates/poly-goose-codegen",
+    "crates/poly-rattle-codegen",
     "crates/poly-subleq-codegen",
 ]
 
@@ -21,7 +22,7 @@ version = "2.0.0-preview.24"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/aj-nelson-0001/poly"
-description = "A minimal systems-language syntax layer with Rust, C, assembly, JavaScript, and Goose backends"
+description = "A minimal systems-language syntax layer with Rust, C, assembly, JavaScript, Goose, Rattle, and SUBLEQ backends"
 
 [workspace.dependencies]
 poly-lexer = { path = "crates/poly-lexer" }
@@ -36,6 +37,7 @@ poly-c-codegen = { path = "crates/poly-c-codegen" }
 poly-asm-codegen = { path = "crates/poly-asm-codegen" }
 poly-js-codegen = { path = "crates/poly-js-codegen" }
 poly-goose-codegen = { path = "crates/poly-goose-codegen" }
+poly-rattle-codegen = { path = "crates/poly-rattle-codegen" }
 poly-subleq-codegen = { path = "crates/poly-subleq-codegen" }
 thiserror = "2"
 anyhow = "1"

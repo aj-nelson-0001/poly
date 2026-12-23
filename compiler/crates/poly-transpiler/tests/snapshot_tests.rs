@@ -1,4 +1,4 @@
-//! Snapshot tests for the rust, c, asm, js, and goose codegen targets.
+//! Snapshot tests for the rust, c, asm, js, goose, and rattle codegen targets.
 //!
 //! Each test transpiles a fixed Poly source file and compares the generated
 //! output byte-for-byte against a snapshot in `snapshots/`. To regenerate all
@@ -79,6 +79,11 @@ const TARGET_FIXTURES: &[(&str, &str, &str)] = &[
         "goose",
         "../../../tests/goose_target_tests.poly",
     ),
+    (
+        "rattle_target_tests",
+        "rattle",
+        "../../../tests/rattle_target_tests.poly",
+    ),
 ];
 
 fn transpile_source(source: &str, target: &str) -> Result<String, String> {
@@ -116,7 +121,7 @@ fn check_snapshot(name: &str, output: &str) {
 #[test]
 fn snapshots_all_targets() -> Result<(), Box<dyn std::error::Error>> {
     for (name, source) in SAMPLES {
-        for target in ["rust", "c", "asm", "js", "goose"] {
+        for target in ["rust", "c", "asm", "js", "goose", "rattle"] {
             let snapshot_name = format!("{name}_{target}");
             match transpile_source(source, target) {
                 Ok(output) => check_snapshot(&snapshot_name, &output),

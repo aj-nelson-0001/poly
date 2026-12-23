@@ -1693,11 +1693,12 @@ impl<'a> Parser<'a> {
             && target != "asm"
             && target != "js"
             && target != "goose"
+            && target != "rattle"
         {
             return Err(ParseError::new(
                 format!(
-                    "Unsupported extern target `{target}`; use `rust`, `c`, `asm`, `js`, or \
-                     `goose`"
+                    "Unsupported extern target `{target}`; use `rust`, `c`, `asm`, `js`, \
+                     `goose`, or `rattle`"
                 ),
                 self.current().span,
             ));

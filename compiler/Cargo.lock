@@ -402,6 +402,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "poly-rattle-codegen"
+version = "2.0.0-preview.24"
+dependencies = [
+ "poly-intermediate-representation",
+ "poly-lexer",
+ "poly-parser",
+]
+
+[[package]]
 name = "poly-subleq-codegen"
 version = "2.0.0-preview.24"
 dependencies = [
@@ -420,6 +429,7 @@ dependencies = [
  "poly-js-codegen",
  "poly-lexer",
  "poly-parser",
+ "poly-rattle-codegen",
  "poly-subleq-codegen",
  "poly-types",
  "thiserror",

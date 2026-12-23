@@ -1,0 +1,11 @@
+#![dialect(Rust)]
+// Generated from Poly source code
+#![allow(unused_variables, unused_mut, unused_imports, dead_code, unused_parens, unreachable_patterns)]
+
+fn main() {
+    let mut x: i32 = 10;
+    let mut y: i32 = ((x).wrapping_mul(4_i32) + 2);
+    println!("{}", y);
+    println!("{}", (x).wrapping_sub(1_i32));
+}
+

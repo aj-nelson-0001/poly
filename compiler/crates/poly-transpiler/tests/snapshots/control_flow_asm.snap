@@ -14,86 +14,79 @@ _minus:   .byte 45
 main:
     pushq %rbp
     movq %rsp, %rbp
-    subq $112, %rsp
-    movq $10, -16(%rbp)
-    movq -16(%rbp), %rax
-    movq %rax, -8(%rbp)
-    movq $5, -24(%rbp)
+    subq $96, %rsp
+    movq $10, -8(%rbp)
     movq -8(%rbp), %rax
-    movq -24(%rbp), %rcx
+    movq $5, %rcx
     movslq %eax, %rax
     movslq %ecx, %rcx
     cmpq %rcx, %rax
     setg %al
     movzbq %al, %rax
     movslq %eax, %rax
-    movq %rax, -32(%rbp)
-    movq -32(%rbp), %rax
+    movq %rax, -16(%rbp)
+    movq -16(%rbp), %rax
     testq %rax, %rax
     jz else_0
-    movq $1, -40(%rbp)
-    movq -40(%rbp), %rdi
+    movq $1, -24(%rbp)
+    movq -24(%rbp), %rdi
     # put (integer)
     callq _print_int
     jmp if_end_1
 else_0:
-    movq $0, -48(%rbp)
-    movq -48(%rbp), %rdi
+    movq $0, -32(%rbp)
+    movq -32(%rbp), %rdi
     # put (integer)
     callq _print_int
 if_end_1:
-    movq $0, -48(%rbp)
-    movq -48(%rbp), %rax
-    movq %rax, -56(%rbp)
+    movq $0, -40(%rbp)
     jmp while_2
 while_body_3:
-    movq $1, -40(%rbp)
-    movq -56(%rbp), %rax
-    movq -40(%rbp), %rcx
+    movq -40(%rbp), %rax
+    movq $1, %rcx
     movslq %eax, %rax
     movslq %ecx, %rcx
     addl %ecx, %eax
     movslq %eax, %rax
-    movq %rax, -64(%rbp)
-    movq -64(%rbp), %rax
-    movq %rax, -56(%rbp)
+    movq %rax, -48(%rbp)
+    movq -48(%rbp), %rax
+    movq %rax, -40(%rbp)
 while_2:
-    movq $3, -72(%rbp)
-    movq -56(%rbp), %rax
-    movq -72(%rbp), %rcx
+    movq -40(%rbp), %rax
+    movq $3, %rcx
     movslq %eax, %rax
     movslq %ecx, %rcx
     cmpq %rcx, %rax
     setl %al
     movzbq %al, %rax
     movslq %eax, %rax
-    movq %rax, -80(%rbp)
-    movq -80(%rbp), %rax
+    movq %rax, -56(%rbp)
+    movq -56(%rbp), %rax
     testq %rax, %rax
     jnz while_body_3
 while_end_4:
-    movq $0, -48(%rbp)
-    movq -48(%rbp), %rax
-    movq %rax, -88(%rbp)
+    movq $0, -32(%rbp)
+    movq -32(%rbp), %rax
+    movq %rax, -64(%rbp)
     movq $3, -72(%rbp)
     movq %r12, %rax
-    movq %rax, -96(%rbp)
+    movq %rax, -80(%rbp)
     movq -72(%rbp), %r12
     jmp for_check_6
 for_body_7:
-    movq -88(%rbp), %rdi
+    movq -64(%rbp), %rdi
     # put (integer)
     callq _print_int
 for_incr_8:
-    movq -88(%rbp), %rax
+    movq -64(%rbp), %rax
     addq $1, %rax
-    movq %rax, -88(%rbp)
+    movq %rax, -64(%rbp)
 for_check_6:
-    movq -88(%rbp), %rax
+    movq -64(%rbp), %rax
     cmpq %r12, %rax
     jle for_body_7
 for_end_9:
-    movq -96(%rbp), %r12
+    movq -80(%rbp), %r12
     movq $0, %rax
     movq %rbp, %rsp
     popq %rbp

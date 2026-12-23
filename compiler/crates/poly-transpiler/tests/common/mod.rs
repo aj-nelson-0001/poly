@@ -2,7 +2,7 @@
 //!
 //! Both `capability_parity.rs` (method-call surface) and
 //! `doc_claim_guards.rs` (documentation claims) pin the same thing: which of
-//! the five codegen backends accept which Poly constructs. This module holds
+//! the six codegen backends accept which Poly constructs. This module holds
 //! the single definition of the per-target expectation enum, the target
 //! list, and the runner, so the two suites cannot disagree about what
 //! "supported on target X" means.
@@ -22,12 +22,12 @@
 
 use poly_transpiler::Transpiler;
 
-pub const TARGETS: &[&str] = &["rust", "c", "asm", "js", "goose"];
+pub const TARGETS: &[&str] = &["rust", "c", "asm", "js", "goose", "rattle"];
 
 /// Per-target acceptance for a matrix row.
 #[derive(Clone, Copy)]
 pub enum Expect {
-    /// Accepted by all five backends.
+    /// Accepted by all six backends.
     All,
     /// Accepted by rust, c, js; asm refuses (its scalar MethodCall gate
     /// covers only integer `.to_string()`).
@@ -53,11 +53,12 @@ pub enum Expect {
 }
 
 impl Expect {
-    /// Acceptance for the non-goose targets. Goose is pinned separately by
-    /// [`Expect::goose_default`] because its subset differs from every
-    /// existing variant (it follows the JS surface plus vector literals and
-    /// mutators, but no enums, tuples, closures, floats in `power`, `get`,
-    /// or async).
+    /// Acceptance for the non-goose targets. Rattle reuses the Rust
+    /// surface, so it follows the `rust` expectations. Goose is pinned
+    /// separately by [`Expect::goose_default`] because its subset differs
+    /// from every existing variant (it follows the JS surface plus vector
+    /// literals and mutators, but no enums, tuples, closures, floats in
+    /// `power`, `get`, or async).
     pub fn accepted(self, target: &str) -> bool {
         match self {
             Expect::All => true,
@@ -152,10 +153,10 @@ pub fn run_matrix(cases: &[Case]) {
     for case in cases {
         for target in TARGETS {
             let result = transpiler.transpile_target(case.source, target);
-            let accepted = if *target == "goose" {
-                case.goose.unwrap_or_else(|| case.expect.goose_default())
-            } else {
-                case.expect.accepted(target)
+            let accepted = match *target {
+                "goose" => case.goose.unwrap_or_else(|| case.expect.goose_default()),
+                "rattle" => case.expect.accepted("rust"),
+                _ => case.expect.accepted(target),
             };
             if accepted {
                 let output = match result {
@@ -168,7 +169,9 @@ pub fn run_matrix(cases: &[Case]) {
                     ),
                 };
                 if let Some((needle_target, needle)) = case.needle {
-                    if *target == needle_target {
+                    let target_matches = *target == needle_target
+                        || (*target == "rattle" && needle_target == "rust");
+                    if target_matches {
                         assert!(
                             output.contains(needle),
                             "case `{}`: {} output should contain {:?}\n{}",

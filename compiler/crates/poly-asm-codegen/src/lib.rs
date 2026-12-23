@@ -1178,9 +1178,19 @@ impl AsmGenerator {
                     // stays 64-bit: neither operand is 64-bit-classified on
                     // its own, so operand classification alone would let the
                     // default-width path truncate the result.
+                    let aggregate = matches!(
+                        ty,
+                        Some(TypeAnnotation::Named(type_name))
+                            if self.structs.contains_key(type_name)
+                                || self.enums.contains_key(type_name)
+                    ) || inferred_struct.is_some();
                     let previous_power_i64 = self.power_i64_context.replace(
                         matches!(ty, Some(TypeAnnotation::Named(n)) if n == "i64" || n == "u64"),
                     );
+                    if !aggregate && self.emit_plain_value_to_loc(val, loc, frame)? {
+                        self.power_i64_context.set(previous_power_i64);
+                        return Ok(());
+                    }
                     let expr_loc = self.emit_expr(val, frame);
                     self.power_i64_context.set(previous_power_i64);
                     let expr_loc = expr_loc?;
@@ -1263,13 +1273,17 @@ impl AsmGenerator {
             }
             Statement::LetDeclaration { name, ty: _, value } => {
                 let loc = frame.allocate(name);
-                let expr_loc = self.emit_expr(value, frame)?;
-                self.move_to_loc(expr_loc, loc, frame)?;
+                if !self.emit_plain_value_to_loc(value, loc, frame)? {
+                    let expr_loc = self.emit_expr(value, frame)?;
+                    self.move_to_loc(expr_loc, loc, frame)?;
+                }
             }
             Statement::ConstDeclaration { name, value } => {
                 let loc = frame.allocate(name);
-                let expr_loc = self.emit_expr(value, frame)?;
-                self.move_to_loc(expr_loc, loc, frame)?;
+                if !self.emit_plain_value_to_loc(value, loc, frame)? {
+                    let expr_loc = self.emit_expr(value, frame)?;
+                    self.move_to_loc(expr_loc, loc, frame)?;
+                }
             }
             Statement::Assignment { target, value } => {
                 // Indexed store: `a[i] := value`. Same descriptor walk as the
@@ -1311,6 +1325,13 @@ impl AsmGenerator {
                     return Err(format!(
                         "Cannot assign a whole array to `{target_name}`; assign an index instead"
                     ));
+                }
+                let dest_is_struct = frame
+                    .var_types
+                    .get(&target_name)
+                    .is_some_and(|ty| self.structs.contains_key(ty));
+                if !dest_is_struct && self.emit_plain_value_to_loc(value, dest, frame)? {
+                    return Ok(());
                 }
                 // Assignment to a declared-`i64`/`u64` variable keeps an
                 // integer `^` RHS at 64-bit width (same as the declaration).
@@ -1401,8 +1422,7 @@ impl AsmGenerator {
                         ));
                     }
                 } else if let Some(val) = value {
-                    let loc = self.emit_expr(val, frame)?;
-                    self.move_to_loc(loc, Location::Reg("%rax"), frame)?;
+                    self.emit_expr_to_reg(val, "%rax", frame)?;
                 } else {
                     self.output.push_str("    movq $0, %rax\n");
                 }
@@ -1433,8 +1453,7 @@ impl AsmGenerator {
                         self.emit_statement(&stmt.node, frame)?;
                     }
                     let _ = writeln!(self.output, "{loop_label}:");
-                    let cond_loc = self.emit_expr(condition, frame)?;
-                    self.load_to_reg(cond_loc, "%rax", frame)?;
+                    self.emit_expr_to_reg(condition, "%rax", frame)?;
                     self.output.push_str("    testq %rax, %rax\n");
                     let _ = writeln!(self.output, "    jnz {body_label}");
                     let _ = writeln!(self.output, "{end_label}:");
@@ -1447,8 +1466,7 @@ impl AsmGenerator {
                 } => {
                     let else_label = self.fresh_label("else");
                     let end_label = self.fresh_label("if_end");
-                    let cond_loc = self.emit_expr(condition, frame)?;
-                    self.load_to_reg(cond_loc, "%rax", frame)?;
+                    self.emit_expr_to_reg(condition, "%rax", frame)?;
                     self.output.push_str("    testq %rax, %rax\n");
                     let _ = writeln!(self.output, "    jz {else_label}");
                     for stmt in then_block {
@@ -1845,11 +1863,19 @@ impl AsmGenerator {
                     return self.emit_value_concat(expr, frame);
                 }
 
-                let left_loc = self.emit_expr(left, frame)?;
-                let right_loc = self.emit_expr(right, frame)?;
-
-                self.load_to_reg(left_loc, "%rax", frame)?;
-                self.load_to_reg(right_loc, "%rcx", frame)?;
+                // Plain operands (literals and variable reads) load straight
+                // into the two operand registers.  Anything with side effects
+                // or temporaries is evaluated first and then loaded, so the
+                // second operand cannot clobber the first.
+                if self.is_plain_value(left, frame) && self.is_plain_value(right, frame) {
+                    self.emit_expr_to_reg(left, "%rax", frame)?;
+                    self.emit_expr_to_reg(right, "%rcx", frame)?;
+                } else {
+                    let left_loc = self.emit_expr(left, frame)?;
+                    let right_loc = self.emit_expr(right, frame)?;
+                    self.load_to_reg(left_loc, "%rax", frame)?;
+                    self.load_to_reg(right_loc, "%rcx", frame)?;
+                }
                 // Default-width Poly integers are 32-bit two's complement:
                 // arithmetic happens at 32 bits and the result is sign-extended
                 // to keep the value canonical (matches the wrapping i32 targets).
@@ -2037,8 +2063,7 @@ impl AsmGenerator {
                 Ok(loc)
             }
             Expression::UnaryOp { op, expr } => {
-                let inner = self.emit_expr(expr, frame)?;
-                self.load_to_reg(inner, "%rax", frame)?;
+                self.emit_expr_to_reg(expr, "%rax", frame)?;
                 match op {
                     UnaryOp::Neg => self.output.push_str("    negq %rax\n"),
                     UnaryOp::Not => {
@@ -3491,6 +3516,96 @@ impl AsmGenerator {
         Ok(())
     }
 
+    /// True when `expr` is a plain value: an integer or bool literal, a local
+    /// variable read, a module-level integer constant, or a parenthesized
+    /// plain value.  Plain values have no side effects and need no temporary
+    /// stack slot.
+    fn is_plain_value(&self, expr: &Expression, frame: &StackFrame) -> bool {
+        match expr {
+            Expression::IntLiteral(value) => parse_int_literal_i64(value).is_some(),
+            Expression::BoolLiteral(_) => true,
+            Expression::Identifier(name) => {
+                frame.get(name).is_some() || self.module_const_ints.contains_key(name)
+            }
+            Expression::Parenthesized(inner) => self.is_plain_value(inner, frame),
+            _ => false,
+        }
+    }
+
+    /// Store a plain value directly into `loc` without a temporary slot.
+    /// Returns `Ok(false)` when `expr` needs normal expression evaluation.
+    fn emit_plain_value_to_loc(
+        &mut self,
+        expr: &Expression,
+        loc: Location,
+        frame: &mut StackFrame,
+    ) -> Result<bool, String> {
+        match expr {
+            Expression::IntLiteral(value) => {
+                let Some(value) = parse_int_literal_i64(value) else {
+                    return Ok(false);
+                };
+                self.emit_store_const(loc, value);
+                Ok(true)
+            }
+            Expression::BoolLiteral(value) => {
+                self.emit_store_const(loc, if *value { 1 } else { 0 });
+                Ok(true)
+            }
+            Expression::Identifier(name) => {
+                if let Some(src) = frame.get(name) {
+                    self.move_to_loc(src, loc, frame)?;
+                    Ok(true)
+                } else if let Some(value) = self.module_const_ints.get(name).copied() {
+                    self.emit_store_const(loc, value);
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Expression::Parenthesized(inner) => self.emit_plain_value_to_loc(inner, loc, frame),
+            _ => Ok(false),
+        }
+    }
+
+    /// Evaluate `expr` and leave the result in `reg`, without a temporary
+    /// stack slot for plain values.
+    fn emit_expr_to_reg(
+        &mut self,
+        expr: &Expression,
+        reg: &'static str,
+        frame: &mut StackFrame,
+    ) -> Result<(), String> {
+        match expr {
+            Expression::IntLiteral(value) => {
+                if let Some(value) = parse_int_literal_i64(value) {
+                    self.emit_store_const(Location::Reg(reg), value);
+                    return Ok(());
+                }
+            }
+            Expression::BoolLiteral(value) => {
+                self.emit_store_const(Location::Reg(reg), if *value { 1 } else { 0 });
+                return Ok(());
+            }
+            Expression::Identifier(name) => {
+                if let Some(src) = frame.get(name) {
+                    self.load_to_reg(src, reg, frame)?;
+                    return Ok(());
+                }
+                if let Some(value) = self.module_const_ints.get(name).copied() {
+                    self.emit_store_const(Location::Reg(reg), value);
+                    return Ok(());
+                }
+            }
+            Expression::Parenthesized(inner) => {
+                return self.emit_expr_to_reg(inner, reg, frame);
+            }
+            _ => {}
+        }
+        let loc = self.emit_expr(expr, frame)?;
+        self.load_to_reg(loc, reg, frame)
+    }
+
     // -------------------------------------------------------------------
     // Type helpers
     // -------------------------------------------------------------------
@@ -3732,8 +3847,17 @@ mod tests {
             "expected movabsq for the large constant: {output}"
         );
         assert!(
-            output.contains("pushq %rax") && output.contains("popq"),
-            "stack slot loads must use the push/pop scratch: {output}"
+            !output.contains("movq $2147483648"),
+            "32-bit movq must not encode a large immediate: {output}"
+        );
+        // Storing a large constant into a stack slot still uses the
+        // push/pop scratch pair (register-immediate form is covered above).
+        let stored = transpile_source("fn main()\nvar x i64 := 2147483648\nput x\nend fn")?;
+        assert!(
+            stored.contains("movabsq $2147483648")
+                && stored.contains("pushq %rax")
+                && stored.contains("popq"),
+            "memory stores need the push/pop scratch: {stored}"
         );
         Ok(())
     }
@@ -3769,6 +3893,36 @@ mod tests {
         let output = transpile_source("fn main()\nloop i 0..10 step 2\nput i\nend loop\nend fn")?;
         assert!(!output.contains("for_check_up"), "{output}");
         assert!(output.contains("addq $2, %rax"));
+        Ok(())
+    }
+
+    fn instruction_count(asm: &str) -> usize {
+        asm.lines()
+            .map(str::trim)
+            .filter(|line| {
+                !line.is_empty()
+                    && !line.ends_with(':')
+                    && !line.starts_with('.')
+                    && !line.starts_with('#')
+            })
+            .count()
+    }
+
+    #[test]
+    fn simple_expressions_instruction_count_stays_bounded() -> Result<(), Box<dyn std::error::Error>>
+    {
+        // Instruction-count gate for the plain-value fast path.  Constants and
+        // local reads must load straight into registers instead of going
+        // through immediate stack slots, so the generated code for this fixed
+        // program must stay at or below the recorded count.
+        let output = transpile_source(
+            "fn main()\nvar a i32 := 7\nvar b i32 := a + 3\nwhile b > 0\nb := b - 1\nend while\nput b\nend fn",
+        )?;
+        let count = instruction_count(&output);
+        assert!(
+            count <= 86,
+            "asm instruction count grew to {count} (limit 86):\n{output}"
+        );
         Ok(())
     }
 

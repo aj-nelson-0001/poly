@@ -18,27 +18,40 @@ pub trait OptimizationPass {
     fn run(&self, program: &mut Program) -> bool;
 }
 
+/// Maximum number of pass rounds before `optimize` stops even if something
+/// still reports a change.  This bounds work on programs whose passes can
+/// keep rewriting each other (for example deeply nested inline calls).
+const MAX_FIXPOINT_ROUNDS: usize = 8;
+
 /// Runs a sequence of passes to a fixpoint.
+///
+/// Each round runs the ordered pass list once.  The loop repeats while at
+/// least one pass reports a change, up to [`MAX_FIXPOINT_ROUNDS`] rounds.
+/// The fixed order still matters: folding exposes dead code, loop cleanup
+/// simplifies later inlining, and the cleanup passes after inlining remove
+/// newly unreachable statements in the next round.
 pub fn optimize(program: &mut Program) -> Vec<String> {
-    // The fixed pass order matters: folding exposes dead code, loop cleanup
-    // simplifies later inlining, and the final cleanup removes newly unreachable
-    // statements without requiring a general fixpoint engine.
     let passes: Vec<Box<dyn OptimizationPass>> = vec![
         Box::new(ConstantFolding),
         Box::new(DeadCodeElimination),
-        Box::new(ConstantFolding),
         Box::new(LoopOptimizations),
-        Box::new(DeadCodeElimination),
         Box::new(Inlining),
-        Box::new(ConstantFolding),
-        Box::new(DeadCodeElimination),
     ];
 
     let mut applied = Vec::new();
-    for pass in passes {
-        let changed = pass.run(program);
-        if changed {
-            applied.push(pass.name().to_string());
+    for _ in 0..MAX_FIXPOINT_ROUNDS {
+        let mut round_changed = false;
+        for pass in &passes {
+            if pass.run(program) {
+                round_changed = true;
+                let name = pass.name().to_string();
+                if !applied.contains(&name) {
+                    applied.push(name);
+                }
+            }
+        }
+        if !round_changed {
+            break;
         }
     }
     applied
@@ -1230,6 +1243,32 @@ mod tests {
             } => assert_eq!(int_value(value)?, 42),
             other => panic!("expected var decl, got {other:?}"),
         }
+        Ok(())
+    }
+
+    #[test]
+    fn optimize_reaches_a_fixpoint() -> Result<(), Box<dyn std::error::Error>> {
+        // The driver loops passes until no pass reports a change, so a second
+        // call must be a no-op.  Before the fixpoint loop, inlining could
+        // expose foldable expressions that were only simplified on the next
+        // compile.
+        let mut program = parse_to_ir(
+            "fn double(x: i32): i32\n    return x * 2\nend fn\nvar y := double(20) + 2",
+        );
+        let first = optimize(&mut program);
+        assert!(first.contains(&"inlining".to_string()), "{first:?}");
+        match &program.main_body[0] {
+            Statement::VarDecl {
+                value: Some(value), ..
+            } => assert_eq!(int_value(value)?, 42),
+            other => panic!("expected var decl, got {other:?}"),
+        }
+
+        let second = optimize(&mut program);
+        assert!(
+            second.is_empty(),
+            "second optimize call should not change anything, got {second:?}"
+        );
         Ok(())
     }
 
